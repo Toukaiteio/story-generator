@@ -10,7 +10,7 @@ import { PolisherExpert } from './polisher'
 import { RelationshipTrackerExpert } from './relationshipTracker'
 import type { AgentType } from '@/types/agent'
 
-type RuntimeAgentType = Exclude<AgentType, 'skillAgent'>
+type RuntimeAgentType = Exclude<AgentType, 'skillAgent' | 'studioAgent'>
 
 export { BaseAgent } from './base'
 export type { AgentResult } from './base'
@@ -37,5 +37,4 @@ export function getAgent(type: RuntimeAgentType) {
   return agents[type]
 }
 
-// Re-export tool types for convenience
 export type { ToolDefinition, ToolCall, ToolResult } from '@/services/provider/tools'

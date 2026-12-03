@@ -4,6 +4,8 @@ import type { ToolDefinition, ToolCall, ToolResult } from '@/services/provider/t
 import { countWords } from './validation'
 import { getRelationshipQueryTools, handleRelationshipQueryTool } from '@/services/relationship/tools'
 import { buildWritingFormatInstruction, sanitizeGeneratedChapterContent } from '@/services/writingFormat'
+import { CREATE_ELEMENT_TOOL_NAME, getCreateElementTool, handleCreateElementToolCall } from './elementTool'
+import { stepInstructionBlock, workflowPositionBlock } from './promptBlocks'
 
 export class PolisherExpert extends BaseAgent {
   type: AgentType = 'polisher'
@@ -11,6 +13,7 @@ export class PolisherExpert extends BaseAgent {
 
   protected getTools(): ToolDefinition[] {
     return [
+      getCreateElementTool(),
       ...getRelationshipQueryTools(),
       {
         name: 'fix_section',
@@ -73,6 +76,10 @@ export class PolisherExpert extends BaseAgent {
       ? await handleRelationshipQueryTool(toolCall, context.project)
       : null
     if (relationshipResult) return relationshipResult
+
+    if (toolCall.name === CREATE_ELEMENT_TOOL_NAME) {
+      return handleCreateElementToolCall(toolCall, context.project?.id ?? '', context.chapterIndex ?? 0)
+    }
 
     if (toolCall.name === 'fix_section') {
       // Record the section fix
@@ -137,12 +144,13 @@ Rules:
 Tools available:
 - fix_section: Polish a specific section of text
 - polish_complete: Submit final polished text for the current pass and issue repair statuses
+- create_story_element: Only when your rewritten text names an important NEW concept the tracked element list lacks; never recreate tracked elements
 - get_character_profile: Query a specific character only when voice or behavior details are needed
 - relationship query tools: Query specific relationship facts only when preserving character dynamics requires it`
   }
 
   protected buildPrompt(context: Record<string, any>): string {
-    const { content, chapterTitle, chapterNumber, characters, language, style, writingFormat, proofreadingIssues, humanizerFindings, range } = context
+    const { content, chapterTitle, chapterNumber, characters, canvasContext, stepInstruction, language, style, writingFormat, proofreadingIssues, humanizerFindings, range } = context
 
     const isChunked = !!range
     const rangeInfo = range ? `\nProcessing segment: part ${range.index + 1}/${range.total}, estimated tokens ${range.tokenStart}-${range.tokenEnd} of ${range.tokenTotal}.` : ''
@@ -154,8 +162,11 @@ Tools available:
       ).join('\n\n')}\n`
     }
 
+    const chinese = /^(zh|cn|chinese|中文|汉语)/i.test(String(language ?? ''))
     const humanizerSection = humanizerFindings
-      ? `\nHumanizer tells to remove:\n${humanizerFindings}\nRewrite the flagged prose so it reads like a person wrote it. Sentence-level rewriting is allowed for these tells. Keep every fact, story beat, and character voice.\n`
+      ? chinese
+        ? `\n需要去掉的 AI 写作痕迹：\n${humanizerFindings}\n只改写被标记的句子，让它像人写的。保留所有事实、情节和人物声音。\n`
+        : `\nHumanizer tells to remove:\n${humanizerFindings}\nRewrite the flagged prose so it reads like a person wrote it. Sentence-level rewriting is allowed for these tells. Keep every fact, story beat, and character voice.\n`
       : ''
 
     if (isChunked) {
@@ -168,7 +179,7 @@ ${issuesSection}${humanizerSection}${issuesSection || humanizerSection ? '' : '\
 Compact Character Directory:
 ${characters || 'No characters'}
 
-Text segment:
+${workflowPositionBlock(canvasContext)}${stepInstructionBlock(stepInstruction)}Text segment:
 ${content}
 
 Use get_character_profile or relationship query tools only for specific character facts needed in this segment.
@@ -189,7 +200,7 @@ ${issuesSection}${humanizerSection}
 Compact Character Directory:
 ${characters || 'No characters'}
 
-Content to polish (${countWords(content)} words):
+${workflowPositionBlock(canvasContext)}${stepInstructionBlock(stepInstruction)}Content to polish (${countWords(content)} words):
 ${content}
 
 Use get_character_profile for character details only when needed. Use relationship query tools for specific relationship checks, preferably with character IDs from the compact directory.
@@ -252,7 +263,7 @@ Use fix_section for each area that needs improvement. When all issues are fixed,
   }
 
   protected buildRepairPrompt(context: Record<string, any>, previousResponse: string, issues: string[]): string {
-    const { content, chapterTitle, chapterNumber, language, proofreadingIssues } = context
+    const { content, chapterTitle, chapterNumber, language, proofreadingIssues, stepInstruction } = context
 
     return `You failed to use the fix_section or polish_complete tools correctly.
 

@@ -6,6 +6,7 @@ import { useProviderStore } from '@/stores/provider'
 import { requestToolContinuation } from './toolContinuation'
 import { getTodoListTool, handleTodoListToolCall, isTodoListTool } from './todolist'
 import { KNOWLEDGE_TOOL_NAME, getKnowledgeTool, handleKnowledgeToolCall } from './knowledgeTool'
+import { CREATE_ELEMENT_TOOL_NAME } from './elementTool'
 import type { KnowledgeBase } from '@/types/knowledge'
 import { runPiAgent } from './piRuntime'
 
@@ -84,7 +85,13 @@ Return a corrected response only. Keep the original intent intact. Do not add ma
     this._lastCompressed = false
     this._lastCompressionDetails = undefined
     return [
-      { role: 'system', content: injectCustomSystemPrompt(this.withBaseToolInstructions(this.getSystemPrompt())) },
+      {
+        role: 'system',
+        content: injectCustomSystemPrompt(
+          this.withBaseToolInstructions(this.getSystemPrompt()),
+          { language: typeof context.language === 'string' ? context.language : undefined },
+        ),
+      },
       { role: 'user', content: userPrompt ?? this.buildPrompt(context) },
     ]
   }
@@ -268,6 +275,9 @@ Base tool available to every agent:
       const chapterNumber = context.targetChapter?.chapterNumber ?? toolCall.arguments.chapterNumber ?? ''
       const title = context.targetChapter?.title || toolCall.arguments.title || 'Untitled'
       summary = `### Saved Chapter ${chapterNumber}: ${title}\n\n[Chapter outline saved successfully]`
+    } else if (toolCall.name === CREATE_ELEMENT_TOOL_NAME) {
+      const name = typeof toolCall.arguments.name === 'string' ? toolCall.arguments.name : ''
+      summary = `[Concept saved: ${name}]`
     } else if (toolCall.name === 'update_todolist') {
       const items = Array.isArray(toolCall.arguments.items) ? toolCall.arguments.items : []
       const done = items.filter((item: any) => item?.status === 'done').length

@@ -2,7 +2,9 @@ import type { ID } from './common'
 
 export type ProviderType = 'openai' | 'openai-responses' | 'anthropic' | 'google'
 export type ModelSource = 'builtin' | 'remote' | 'custom'
-export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'max'
+export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export type ModelInputType = 'text' | 'image' | 'audio' | 'video' | 'file'
+export type ModelFieldSource = 'api' | 'manual' | 'fallback' | null
 
 export interface ProviderModelRef {
   providerId: ID
@@ -19,8 +21,12 @@ export interface ModelConfig {
   name: string
   tier: 'expert' | 'standard'
   maxTokens: number
+  maxTokensSource?: ModelFieldSource
   contextTokens?: number | null
-  contextTokensSource?: 'api' | 'manual' | 'fallback' | null
+  contextTokensSource?: ModelFieldSource
+  /** Input modalities the model accepts; drives editor and capability hints. */
+  inputTypes: ModelInputType[]
+  inputTypesSource?: ModelFieldSource
   supportsStreaming: boolean
   supportsEmbeddings: boolean
   embeddingDimensions?: number | null

@@ -6,6 +6,8 @@
 export { detectMarkdown, markdownToHtml } from '@/services/markdown'
 export { sanitizeGeneratedChapterContent } from '@/services/writingFormat'
 export { countWords } from '@/services/agent/validation'
+export { chapterTextStats, formatChapterTextStats } from '@/services/textStats'
+export type { ChapterTextStats } from '@/services/textStats'
 export { estimateTokens } from '@/services/knowledge/chunker'
 export { buildProofreadingSegments } from '@/services/proofreading/chunking'
 export type { ProofreadingSegment } from '@/services/proofreading/chunking'

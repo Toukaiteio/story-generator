@@ -1,4 +1,5 @@
 import type { ID, Timestamps } from './common'
+import type { CanvasState } from './canvas'
 import type { Chapter } from './chapter'
 import type { Character } from './character'
 import type { StoryElement } from './element'
@@ -61,4 +62,8 @@ export interface StoryProject extends Timestamps {
   generationStage: GenerationStage
   outline: string
   summary: string
+  /** Workflow canvas; optional so pre-canvas projects load unchanged. */
+  canvas?: CanvasState
+  /** Set once the default pipeline template has been seeded, so clearing the canvas stays cleared. */
+  canvasSeeded?: boolean
 }

@@ -21,8 +21,8 @@ import ProofreadingReview from './ProofreadingReview.vue'
 import ContextCapsules from './ContextCapsules.vue'
 import {
   useStoryProject,
-  useStudioActions,
-  countWords,
+  chapterTextStats,
+  formatChapterTextStats,
   elementContextCapsules,
   detectMarkdown,
   markdownToHtml,
@@ -31,6 +31,7 @@ import {
   type SelectionAction,
 } from '@/app'
 import { useChapterEditor } from '@/composables/useChapterEditor'
+import { useChapterInlineSession } from '@/composables/useChapterInlineSession'
 import { useChapterReviewCommit } from '@/composables/useChapterReviewCommit'
 import { useElementMarkHover } from '@/composables/useElementMarkHover'
 import { useChapterReview } from '@/stores/chapterReview'
@@ -46,7 +47,6 @@ const emit = defineEmits<{
 
 const tr = translatePhrase
 const projectStore = useStoryProject()
-const actions = useStudioActions()
 const toast = useToast()
 
 const chapter = computed(() =>
@@ -69,8 +69,8 @@ const {
   askOpen,
   askDraft,
   reviewOpen,
-  textarea,
   syncSelectionFromOffsets,
+  proposeReview,
   runSelection,
   runContinue,
   stopContinue,
@@ -93,54 +93,21 @@ const committing = useChapterReviewCommit({
 })
 const editorComponent = ref<InstanceType<typeof EnhancedEditor> | null>(null)
 
+const inlineSession = useChapterInlineSession({
+  chapter: () => chapter.value,
+  title: () => title.value,
+  content: () => content.value,
+  proposeReview,
+  editorRef: () => editorComponent.value,
+  onError: message => toast.error(message),
+})
+
 function onInlineDecide(hunkId: string, decision: 'accepted' | 'rejected') {
   committing.decide(hunkId, decision)
 }
 
 function onInlineDecideAll(decision: 'accepted' | 'rejected') {
   committing.decideAll(decision)
-}
-
-function onInlineRequest(payload: {
-  instruction: string
-  original: string
-  range: { start: number; end: number }
-  context: { chapterTitle: string; chapterNumber: number; before: string; after: string }
-}) {
-  void runInlineRequest(payload)
-}
-
-async function runInlineRequest(payload: {
-  instruction: string
-  original: string
-  range: { start: number; end: number }
-  context: { chapterTitle: string; chapterNumber: number; before: string; after: string }
-}) {
-  const target = chapter.value
-  const editorRef = editorComponent.value
-  if (!target) return
-  try {
-    const revised = await actions.inlineRewrite(payload.instruction, payload.original, payload.context)
-    editorRef?.finishInline()
-    if (!revised.trim()) {
-      editorRef?.failInline('The rewrite returned the same text')
-      return
-    }
-    const changed = reviewStore.propose({
-      chapterId: target.id,
-      label: 'Inline edit',
-      base: content.value,
-      original: payload.original,
-      revised,
-      start: payload.range.start,
-      end: payload.range.end,
-      inline: true,
-    })
-    if (!changed) editorRef?.failInline('The rewrite returned the same text')
-  } catch (error: any) {
-    editorRef?.failInline(error?.message || 'Inline rewrite failed')
-    toast.error(error?.message || 'Inline rewrite failed')
-  }
 }
 
 const selectionActions: Array<{ key: SelectionAction; label: string }> = [
@@ -179,10 +146,20 @@ const actionItems = computed<DropdownItem[]>(() => [
 ])
 
 function onKeydown(event: KeyboardEvent) {
-  if (!(event.metaKey || event.ctrlKey) || !event.shiftKey) return
-  if (event.key.toLowerCase() !== 'p') return
+  if (!(event.metaKey || event.ctrlKey)) return
+  if (event.shiftKey && event.key.toLowerCase() === 'p') {
+    event.preventDefault()
+    viewMode.value = viewMode.value === 'preview' ? 'write' : 'preview'
+    return
+  }
+  if (event.shiftKey || (event.key !== 'i' && event.key !== 'I')) return
+  // The editor surface handles Ctrl+I itself when focused; this catches the
+  // rest of the view (outline, title, body click-away) like VS Code does.
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, [contenteditable="true"]')) return
+  if (inlineReview.value || !editorComponent.value) return
   event.preventDefault()
-  viewMode.value = viewMode.value === 'preview' ? 'write' : 'preview'
+  editorComponent.value.openInline()
 }
 
 onMounted(() => document.addEventListener('keydown', onKeydown))
@@ -219,7 +196,7 @@ function markinPreview(html: string): string {
 }
 
 const issues = computed(() => chapter.value?.proofreadingIssues ?? [])
-const words = computed(() => countWords(content.value))
+const statLine = computed(() => formatChapterTextStats(chapterTextStats(content.value), tr))
 const contextCount = computed(() =>
   elementContextCapsules(projectStore.activeProject?.elements, chapter.value?.index ?? 0, 99).items.length,
 )
@@ -243,7 +220,7 @@ const headerActions = computed<DropdownItem[]>(() => [
   <div v-if="chapter" class="flex h-full min-h-0 flex-col">
     <StudioViewHeader
       view="manuscript"
-          :meta="saving ? tr('Saving') : dirty ? tr('Unsaved') : tr('Saved')"
+      :meta="saving ? tr('Saving') : dirty ? tr('Unsaved') : tr('Saved')"
       :menu-items="headerActions"
       @update:view="emit('switchView', $event)"
     >
@@ -333,7 +310,7 @@ const headerActions = computed<DropdownItem[]>(() => [
             </button>
           </div>
 
-          <div v-if="viewMode === 'preview'" class="relative min-h-0 flex-1 overflow-y-auto rounded-ios bg-surface-1 p-8 shadow-ios-pill">
+          <div v-if="viewMode === 'preview'" class="relative min-h-0 flex-1 overflow-y-auto bg-surface-1 p-8">
             <div
               v-if="content"
               ref="previewRef"
@@ -346,7 +323,6 @@ const headerActions = computed<DropdownItem[]>(() => [
               @focusout="previewHover.handleFocusOut"
             ></div>
             <p v-else class="text-base text-text-muted">{{ tr('Start writing, or press Continue and edit what arrives.') }}</p>
-            <span class="pointer-events-none absolute bottom-2 right-4 text-meta text-text-muted">{{ words }} {{ tr('words') }}</span>
 
             <ElementMarkPopover
               v-if="previewHover.active.value"
@@ -366,20 +342,25 @@ const headerActions = computed<DropdownItem[]>(() => [
               v-model="content"
               :elements="elements"
               :chapter-index="chapter?.index ?? 0"
+              :chapter-title="title || chapter?.title"
               :placeholder="tr('Start writing, or press Continue and edit what arrives.')"
               :inline-review="inlineReview"
               @update:selection="syncSelectionFromOffsets"
               @open-element="emit('openElement', $event)"
-              @inline-request="onInlineRequest"
+              @inline-request="inlineSession.runRequest"
+              @inline-abort="inlineSession.abort()"
               @inline-decide="onInlineDecide"
               @inline-decide-all="onInlineDecideAll"
               @inline-dismiss="committing.cancel()"
             />
-            <span class="pointer-events-none absolute bottom-2 right-4 text-meta text-text-muted">{{ words }} {{ tr('words') }}</span>
           </template>
+
+          <div v-if="statLine" class="flex h-9 shrink-0 items-center justify-end border-t border-line bg-surface-2/40 px-4">
+            <span class="rounded-full border border-line bg-surface-1 px-3 py-1 text-meta font-medium text-text-secondary shadow-ios-pill">{{ statLine }}</span>
+          </div>
         </div>
 
-        <aside v-if="reviewOpen" class="w-[340px] shrink-0 overflow-hidden rounded-ios bg-surface-2/60">
+        <aside v-if="reviewOpen" class="w-[340px] shrink-0 overflow-hidden bg-surface-2/60">
           <ProofreadingReview
             :issues="issues"
             :busy="working"

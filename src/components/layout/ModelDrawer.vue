@@ -17,18 +17,46 @@ import {
   formatModelLabel,
   defaultBaseUrls,
   builtinModels,
+  MODEL_INPUT_TYPES,
 } from '@/app'
 import { useToast } from '@/composables/useToast'
+import { REASONING_EFFORT_OPTIONS, useModelEdit } from '@/composables/useModelEdit'
 import { translatePhrase } from '@/i18n'
 import type { AgentType } from '@/types/agent'
-import type { ModelConfig, ModelSource, ProviderType, ReasoningEffort } from '@/types/provider'
+import type { ModelConfig, ModelFieldSource, ModelInputType, ModelSource, ProviderType, ReasoningEffort } from '@/types/provider'
+
+const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Xhigh',
+  max: 'Max',
+}
 
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
 const tr = translatePhrase
+
+function formatTokenLimit(tokens: number | null | undefined): string {
+  if (!tokens) return '—'
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`
+  return String(tokens)
+}
 const store = useModelCatalog()
 const toast = useToast()
+const {
+  editing: editingModel,
+  startEdit: startModelEdit,
+  toggleInputType: toggleModelInput,
+  setReasoningEnabled: setModelReasoningEnabled,
+  setReasoningEffort: setModelReasoningEffort,
+  saveEdit: saveModelEdit,
+  cancelEdit: cancelModelEdit,
+  revertToAuto: revertModelLimits,
+} = useModelEdit()
 
 const open = computed({
   get: () => props.modelValue,
@@ -76,7 +104,7 @@ const form = reactive({
   baseUrl: '',
 })
 
-const drafts = ref<Array<{ id: string; name: string; tier: 'expert' | 'standard'; maxTokens: string; supportsStreaming: boolean; supportsEmbeddings: boolean; embeddingDimensions: string; source: ModelSource; reasoningEnabled: boolean; reasoningEffort: ReasoningEffort }>>([])
+const drafts = ref<Array<{ id: string; name: string; tier: 'expert' | 'standard'; maxTokens: string; maxTokensSource?: ModelFieldSource; inputTypes: ModelInputType[]; inputTypesSource?: ModelFieldSource; supportsStreaming: boolean; supportsEmbeddings: boolean; embeddingDimensions: string; source: ModelSource; reasoningEnabled: boolean; reasoningEffort: ReasoningEffort }>>([])
 
 const chatCount = computed(() => store.modelOptions.filter(option => !option.supportsEmbeddings).length)
 
@@ -100,11 +128,14 @@ function useCatalog(type: ProviderType = form.type) {
     name: model.name,
     tier: model.tier,
     maxTokens: String(model.maxTokens),
+    maxTokensSource: model.maxTokensSource,
+    inputTypes: [...model.inputTypes],
+    inputTypesSource: model.inputTypesSource,
     supportsStreaming: model.supportsStreaming,
     supportsEmbeddings: model.supportsEmbeddings,
     embeddingDimensions: model.embeddingDimensions ? String(model.embeddingDimensions) : '',
     source: 'builtin',
-    reasoningEnabled: model.reasoning?.enabled ?? false,
+    reasoningEnabled: model.reasoning?.enabled ?? true,
     reasoningEffort: model.reasoning?.effort ?? 'medium',
   }))
 }
@@ -121,11 +152,14 @@ async function fetchDrafts(type: ProviderType = form.type, apiKey = form.apiKey,
       name: model.name,
       tier: model.tier,
       maxTokens: String(model.maxTokens),
+      maxTokensSource: model.maxTokensSource,
+      inputTypes: [...model.inputTypes],
+      inputTypesSource: model.inputTypesSource,
       supportsStreaming: model.supportsStreaming,
       supportsEmbeddings: model.supportsEmbeddings,
       embeddingDimensions: model.embeddingDimensions ? String(model.embeddingDimensions) : '',
       source: model.source,
-      reasoningEnabled: model.reasoning?.enabled ?? false,
+      reasoningEnabled: model.reasoning?.enabled ?? true,
       reasoningEffort: model.reasoning?.effort ?? 'medium',
     }))
     toast.success('Model list synced')
@@ -144,6 +178,9 @@ function buildModels(): ModelConfig[] {
       name: draft.name.trim() || draft.id.trim(),
       tier: draft.tier,
       maxTokens: Number(draft.maxTokens) || 8192,
+      maxTokensSource: draft.maxTokensSource,
+      inputTypes: draft.inputTypes?.length ? draft.inputTypes : ['text'],
+      inputTypesSource: draft.inputTypesSource,
       supportsStreaming: draft.supportsStreaming,
       supportsEmbeddings: draft.supportsEmbeddings,
       embeddingDimensions: draft.supportsEmbeddings ? Number(draft.embeddingDimensions) || null : null,
@@ -178,11 +215,14 @@ function openEdit(providerId: string) {
     name: model.name,
     tier: model.tier,
     maxTokens: String(model.maxTokens),
+    maxTokensSource: model.maxTokensSource,
+    inputTypes: [...model.inputTypes],
+    inputTypesSource: model.inputTypesSource,
     supportsStreaming: model.supportsStreaming,
     supportsEmbeddings: model.supportsEmbeddings,
     embeddingDimensions: model.embeddingDimensions ? String(model.embeddingDimensions) : '',
     source: model.source,
-    reasoningEnabled: model.reasoning?.enabled ?? false,
+    reasoningEnabled: model.reasoning?.enabled ?? true,
     reasoningEffort: model.reasoning?.effort ?? 'medium',
   }))
   formOpen.value = true
@@ -257,7 +297,7 @@ function addCustomModel() {
     supportsEmbeddings: false,
     embeddingDimensions: null,
     source: 'custom',
-    reasoning: { enabled: false, effort: 'medium' },
+    reasoning: { enabled: true, effort: 'medium' },
   })
   store.ensureAgentModelBindings()
   customModelProviderId.value = null
@@ -294,14 +334,6 @@ const embeddingValue = computed(() => {
 
 function setEmbedding(value: string) {
   store.setEmbeddingModelBinding(value ? decodeProviderModelRef(value) : null)
-}
-
-function setModelTokens(providerId: string, modelId: string, preset: number) {
-  store.setModelContextTokens(providerId, modelId, preset)
-}
-
-function clearModelTokens(providerId: string, modelId: string) {
-  store.clearModelContextTokens(providerId, modelId)
 }
 
 async function testEmbedding() {
@@ -427,24 +459,115 @@ watch(open, value => {
                 <ChevronDown :size="14" :class="expandedModelProviders.includes(provider.id) ? 'rotate-180' : ''" />
               </button>
               <div v-if="expandedModelProviders.includes(provider.id)" class="mt-1 space-y-1.5">
-                <div v-for="model in provider.models" :key="model.id" class="rounded-ios bg-surface-1 px-2.5 py-1.5">
-                  <p class="flex items-center justify-between gap-2 text-meta">
-                    <span class="min-w-0 truncate text-text-secondary">{{ formatModelLabel(provider.id, model.name) }}</span>
-                    <span class="shrink-0 text-text-muted">{{ model.tier }} · {{ model.contextTokens || model.maxTokens }}</span>
-                  </p>
-                  <div class="mt-1 flex flex-wrap gap-1">
-                    <button
-                      v-for="preset in maxTokenPresets"
-                      :key="`${model.id}-${preset}`"
-                      class="capsule h-6 px-2 text-meta"
-                      :class="model.contextTokens === preset ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
-                      @click="setModelTokens(provider.id, model.id, preset)"
-                    >
-                      {{ preset }}
-                    </button>
-                    <button class="capsule h-6 px-2 text-meta text-text-muted" @click="clearModelTokens(provider.id, model.id)">
-                      {{ tr('Auto') }}
-                    </button>
+                <div v-for="model in provider.models" :key="model.id" class="rounded-ios bg-surface-1 px-2.5 py-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="min-w-0 truncate text-meta text-text-secondary">{{ formatModelLabel(provider.id, model.name) }}</span>
+                    <div class="flex shrink-0 items-center gap-1">
+                      <BaseTag :variant="model.tier === 'expert' ? 'accent' : 'default'" size="sm">{{ model.tier }}</BaseTag>
+                      <BaseTag v-if="model.inputTypes.includes('image')" variant="success" size="sm">{{ tr('vision') }}</BaseTag>
+                    </div>
+                  </div>
+
+                  <div
+                    v-if="editingModel?.providerId === provider.id && editingModel?.modelId === model.id"
+                    class="mt-1.5 space-y-1.5"
+                  >
+                    <label class="flex items-center gap-2">
+                      <span class="w-16 shrink-0 text-meta text-text-muted">{{ tr('Context') }}</span>
+                      <input
+                        v-model="editingModel.contextTokens"
+                        type="number"
+                        min="1"
+                        placeholder="128000"
+                        class="h-7 min-w-0 flex-1 rounded border border-line bg-surface-2 px-2 text-meta text-text-primary outline-none focus:border-accent"
+                        @keydown.enter="saveModelEdit"
+                        @keydown.escape="cancelModelEdit"
+                      />
+                    </label>
+                    <label class="flex items-center gap-2">
+                      <span class="w-16 shrink-0 text-meta text-text-muted">{{ tr('Max output') }}</span>
+                      <input
+                        v-model="editingModel.maxTokens"
+                        type="number"
+                        min="1"
+                        placeholder="64000"
+                        class="h-7 min-w-0 flex-1 rounded border border-line bg-surface-2 px-2 text-meta text-text-primary outline-none focus:border-accent"
+                        @keydown.enter="saveModelEdit"
+                        @keydown.escape="cancelModelEdit"
+                      />
+                    </label>
+                    <div class="flex items-start gap-2">
+                      <span class="w-16 shrink-0 pt-1 text-meta text-text-muted">{{ tr('Input') }}</span>
+                      <div class="flex flex-wrap gap-1">
+                        <button
+                          v-for="type in MODEL_INPUT_TYPES"
+                          :key="type"
+                          type="button"
+                          class="capsule h-6 px-2 text-meta"
+                          :class="editingModel.inputTypes.includes(type) ? 'bg-accent-subtle text-accent' : 'bg-surface-2 text-text-muted'"
+                          @click="toggleModelInput(type)"
+                        >
+                          {{ tr(type) }}
+                        </button>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <span class="w-16 shrink-0 text-meta text-text-muted">{{ tr('Reasoning') }}</span>
+                      <button
+                        type="button"
+                        class="capsule h-6 px-2 text-meta"
+                        :class="editingModel.reasoningEnabled ? 'bg-accent-subtle text-accent' : 'bg-surface-2 text-text-muted'"
+                        @click="setModelReasoningEnabled(!editingModel.reasoningEnabled)"
+                      >
+                        {{ editingModel.reasoningEnabled ? tr('On') : tr('Off') }}
+                      </button>
+                      <div class="flex flex-wrap gap-1">
+                        <button
+                          v-for="effort in REASONING_EFFORT_OPTIONS"
+                          :key="effort"
+                          type="button"
+                          class="capsule h-6 px-2 text-meta"
+                          :class="editingModel.reasoningEnabled && editingModel.reasoningEffort === effort ? 'bg-accent-subtle text-accent' : 'bg-surface-2 text-text-muted'"
+                          @click="setModelReasoningEffort(effort)"
+                        >
+                          {{ tr(REASONING_EFFORT_LABELS[effort]) }}
+                        </button>
+                      </div>
+                    </div>
+                    <div class="flex justify-end gap-1.5">
+                      <button class="capsule h-7 px-2.5 text-meta" @click="cancelModelEdit">{{ tr('Cancel') }}</button>
+                      <button class="capsule h-7 bg-accent px-2.5 text-meta text-text-inverse" @click="saveModelEdit">{{ tr('Save') }}</button>
+                    </div>
+                  </div>
+
+                  <div v-else class="mt-1.5 space-y-0.5">
+                    <div class="flex items-center gap-1.5 text-meta">
+                      <span class="text-text-muted">{{ tr('Context') }}:</span>
+                      <span class="font-medium text-text-primary">{{ formatTokenLimit(model.contextTokens) }}</span>
+                      <span v-if="model.contextTokensSource" class="text-text-muted/70">{{ model.contextTokensSource }}</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-meta">
+                      <span class="text-text-muted">{{ tr('Max output') }}:</span>
+                      <span class="font-medium text-text-primary">{{ formatTokenLimit(model.maxTokens) }}</span>
+                      <span v-if="model.maxTokensSource" class="text-text-muted/70">{{ model.maxTokensSource }}</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 text-meta">
+                      <span class="text-text-muted">{{ tr('Input') }}:</span>
+                      <span class="font-medium text-text-primary">{{ model.inputTypes.map(type => tr(type)).join(', ') }}</span>
+                      <span v-if="model.inputTypesSource" class="text-text-muted/70">{{ model.inputTypesSource }}</span>
+                    </div>
+                    <div class="flex justify-end gap-2 pt-0.5">
+                      <button class="text-meta text-accent hover:underline" @click="startModelEdit(provider.id, model)">
+                        {{ tr('Edit') }}
+                      </button>
+                      <button
+                        v-if="model.contextTokensSource === 'manual' || model.maxTokensSource === 'manual' || model.inputTypesSource === 'manual'"
+                        class="text-meta text-text-muted hover:text-text-secondary hover:underline"
+                        @click="revertModelLimits"
+                      >
+                        {{ tr('Auto') }}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

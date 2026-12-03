@@ -2,7 +2,6 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { ProviderProxyRequest, ProviderProxyResponse, ProviderStreamEvent } from '../src/services/provider/transportTypes'
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  // Window controls
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),
@@ -17,7 +16,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     confirmCloseHandled: (action: 'cancel' | 'discard') => ipcRenderer.send('window:close-request-response', action),
   },
 
-  // App info
   app: {
     getPath: (name: string) => ipcRenderer.invoke('app:get-path', name),
   },
@@ -33,19 +31,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
-  // Persistent storage in userData
   storage: {
     readJson: (key: string) => ipcRenderer.sendSync('storage:read-json', key),
     writeJson: (key: string, value: any) => ipcRenderer.sendSync('storage:write-json', key, value),
     removeJson: (key: string) => ipcRenderer.sendSync('storage:remove-json', key),
   },
 
-  // Shell operations
   shell: {
     reveal: (path: string) => ipcRenderer.invoke('shell:reveal', path),
   },
 
-  // Project operations
+  net: {
+    fetch: (url: string) => ipcRenderer.invoke('net:fetch', url),
+  },
+
   project: {
     list: () => ipcRenderer.invoke('project:list'),
     load: (id: string, directoryPath?: string) => ipcRenderer.invoke('project:load', id, directoryPath),
@@ -56,9 +55,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   vibeChat: {
     load: (projectId: string, directoryPath: string | undefined, key: string) => ipcRenderer.invoke('vibe-chat:load', { projectId, directoryPath, key }),
     save: (projectId: string, directoryPath: string | undefined, key: string, payload: any) => ipcRenderer.invoke('vibe-chat:save', { projectId, directoryPath, key, payload }),
+    delete: (projectId: string, directoryPath: string | undefined, key: string) => ipcRenderer.invoke('vibe-chat:delete', { projectId, directoryPath, key }),
   },
 
-  // Provider operations
   provider: {
     listModels: (request: any) => ipcRenderer.invoke('provider:list-models', request),
     createEmbedding: (request: any) => ipcRenderer.invoke('provider:create-embedding', request),
@@ -91,7 +90,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     cancelStream: (requestId: string) => ipcRenderer.send('provider:stream:cancel', requestId),
   },
 
-  // Dialog operations
   dialog: {
     openFile: (options?: any) => ipcRenderer.invoke('dialog:open-file', options),
     openFiles: (options?: any) => ipcRenderer.invoke('dialog:open-files', options),
@@ -99,7 +97,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveFile: (options?: any) => ipcRenderer.invoke('dialog:save-file', options),
   },
 
-  // File operations
   file: {
     read: (path: string) => ipcRenderer.invoke('file:read', path),
     readBinary: (path: string) => ipcRenderer.invoke('file:read-binary', path),

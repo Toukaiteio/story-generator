@@ -6,7 +6,6 @@ export interface ToolContinuationRequestInput {
 
 type ToolContinuationHandler = (request: ToolContinuationRequestInput) => Promise<boolean>
 
-// Event-based handler registry (replaces global mutable state)
 const handlers = new Set<ToolContinuationHandler>()
 
 export function setToolContinuationHandler(handler: ToolContinuationHandler) {
@@ -25,7 +24,6 @@ export function removeToolContinuationHandler(handler: ToolContinuationHandler) 
 export async function requestToolContinuation(request: ToolContinuationRequestInput): Promise<boolean> {
   if (handlers.size === 0) return true
   
-  // Execute all registered handlers, return true if any approves continuation
   const results = await Promise.all(Array.from(handlers).map(h => h(request)))
   return results.some(r => r === true)
 }

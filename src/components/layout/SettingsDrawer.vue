@@ -50,6 +50,24 @@ onBeforeUnmount(() => {
 
 const toolRoundPresets = [8, 16, 24, 32]
 const rewindPresets = [0, 1, 3, 5]
+const inlineOutputPresets = [
+  { label: '8K', value: 8192 },
+  { label: '16K', value: 16384 },
+  { label: '32K', value: 32768 },
+  { label: '64K', value: 64000 },
+]
+const chapterWordsPresets = [
+  { label: '1K', value: 1000 },
+  { label: '2K', value: 2000 },
+  { label: '3K', value: 3000 },
+  { label: '5K', value: 5000 },
+]
+const inlineContextPresets = [
+  { label: '32K', value: 32768 },
+  { label: '64K', value: 65536 },
+  { label: '128K', value: 128000 },
+  { label: '200K', value: 200000 },
+]
 const severityOptions = [
   { label: tr('Low'), value: 'low' },
   { label: tr('Medium'), value: 'medium' },
@@ -60,6 +78,10 @@ const promptDraft = ref(ui.customSystemPrompt)
 const languages = [
   { label: '中文', value: 'zh' },
   { label: 'English', value: 'en' },
+]
+const indentOptions = [
+  { label: tr('On'), value: 'on' },
+  { label: tr('Off'), value: 'off' },
 ]
 
 function setLanguage(value: string) {
@@ -138,6 +160,60 @@ function savePrompt() {
             @click="ui.setVibeRewindPoints(points)"
           >
             {{ points }}
+          </button>
+        </div>
+      </section>
+
+      <section>
+        <p class="mb-2 text-meta font-medium text-text-muted">{{ tr('Auto first-line indent') }}</p>
+        <BaseSegmented
+          :model-value="ui.autoParagraphIndent ? 'on' : 'off'"
+          :options="indentOptions"
+          @update:model-value="ui.setAutoParagraphIndent($event === 'on')"
+        />
+      </section>
+
+      <section>
+        <p class="mb-2 text-meta font-medium text-text-muted">{{ tr('Inline max output tokens') }}</p>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="preset in inlineOutputPresets"
+            :key="preset.value"
+            class="capsule h-9 px-3.5 text-meta"
+            :class="catalog.toolWorkflowSettings.inlineMaxOutputTokens === preset.value ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
+            @click="catalog.setInlineMaxOutputTokens(preset.value)"
+          >
+            {{ preset.label }}
+          </button>
+        </div>
+      </section>
+
+      <section>
+        <p class="mb-2 text-meta font-medium text-text-muted">{{ tr('Chapter min words') }}</p>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="preset in chapterWordsPresets"
+            :key="preset.value"
+            class="capsule h-9 px-3.5 text-meta"
+            :class="catalog.toolWorkflowSettings.chapterMinWords === preset.value ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
+            @click="catalog.setChapterMinWords(preset.value)"
+          >
+            {{ preset.label }}
+          </button>
+        </div>
+      </section>
+
+      <section>
+        <p class="mb-2 text-meta font-medium text-text-muted">{{ tr('Inline context window') }}</p>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="preset in inlineContextPresets"
+            :key="preset.value"
+            class="capsule h-9 px-3.5 text-meta"
+            :class="catalog.toolWorkflowSettings.inlineContextTokens === preset.value ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
+            @click="catalog.setInlineContextTokens(preset.value)"
+          >
+            {{ preset.label }}
           </button>
         </div>
       </section>

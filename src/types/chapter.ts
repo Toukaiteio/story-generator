@@ -40,4 +40,7 @@ export interface Chapter extends Timestamps {
   status: ChapterStatus
   summary: string
   characterStateUpdates: Record<ID, string>
+  /** Concept-scan bookkeeping: content length already analyzed and when. */
+  conceptScanChars?: number
+  conceptScanAt?: string
 }

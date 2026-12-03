@@ -21,7 +21,7 @@ onMounted(async () => {
   if (id) projectStore.setActiveProject(id)
 
   const view = route.query.view
-  if (view === 'story' || view === 'board' || view === 'manuscript' || view === 'elements') {
+  if (view === 'agent' || view === 'canvas' || view === 'story' || view === 'manuscript' || view === 'elements' || view === 'focus') {
     ui.workspaceView = view
   }
   const chapter = route.query.chapter

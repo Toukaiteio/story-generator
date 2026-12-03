@@ -92,7 +92,6 @@ export function writeJsonStorage(key: string, value: unknown) {
         return
       }
     } catch {
-      // Fall back below.
     }
   }
 
@@ -109,7 +108,6 @@ export function removeJsonStorage(key: string) {
         return
       }
     } catch {
-      // Fall back below.
     }
   }
 

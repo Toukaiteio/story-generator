@@ -107,9 +107,11 @@ export interface StoryEngine {
     projectId?: string,
     options?: ProofreadSegmentOptions,
   ): Promise<ChapterAuditIssue[]>
-  polishChapter(projectId: string, chapterId?: string, issues?: ChapterAuditIssue[]): Promise<unknown>
+  polishChapter(projectId: string, chapterId?: string, issues?: ChapterAuditIssue[], instruction?: string): Promise<unknown>
   /** Polishing result only; the caller shows a diff before writing the chapter. */
-  polishChapterPreview(projectId: string, chapterId: string, issues?: ChapterAuditIssue[]): Promise<string>
+  polishChapterPreview(projectId: string, chapterId: string, issues?: ChapterAuditIssue[], instruction?: string): Promise<string>
+  /** Writes one chapter's prose from its plan and persists the result. */
+  writeChapterDraft(projectId: string, chapterId: string, instruction?: string): Promise<void>
   saveProofreadingIssues(projectId: string, chapterId: string, issues: ChapterAuditIssue[], contentFallback?: string): Promise<void>
 
   cancel(): void
@@ -193,11 +195,14 @@ export function useStoryEngine(): StoryEngine {
     proofreadContent(contextPrompt, content, projectId, options) {
       return generation.proofreadChapterContentWithTool(contextPrompt, content, projectId, options)
     },
-    polishChapter(projectId, chapterId, issues) {
-      return generation.polishChapter(projectId, chapterId, issues)
+    polishChapter(projectId, chapterId, issues, instruction) {
+      return generation.polishChapter(projectId, chapterId, issues, instruction)
     },
-    polishChapterPreview(projectId, chapterId, issues) {
-      return generation.polishChapterPreview(projectId, chapterId, issues)
+    polishChapterPreview(projectId, chapterId, issues, instruction) {
+      return generation.polishChapterPreview(projectId, chapterId, issues, instruction)
+    },
+    writeChapterDraft(projectId, chapterId, instruction) {
+      return generation.writeChapterDraft(projectId, chapterId, instruction)
     },
     saveProofreadingIssues(projectId, chapterId, issues, contentFallback) {
       return generation.saveChapterProofreadingIssues(projectId, chapterId, issues, contentFallback)

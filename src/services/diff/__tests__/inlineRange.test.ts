@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { paragraphRangeAt } from '@/services/diff/inlineRange'
+import { inlineTargetAt, paragraphRangeAt } from '@/services/diff/inlineRange'
 
 const chapter = [
   '伊尔斯把海图摊在桌上。',
@@ -42,5 +42,38 @@ describe('Ctrl+I paragraph targeting', () => {
   it('returns an empty range for empty text', () => {
     expect(paragraphRangeAt('', 0)).toEqual({ start: 0, end: 0 })
     expect(paragraphRangeAt('   ', 1)).toEqual({ start: 0, end: 0 })
+  })
+})
+
+describe('inlineTargetAt', () => {
+  it('prefers explicit selection over paragraph boundaries', () => {
+    const start = chapter.indexOf('潮声')
+    const end = start + 2
+    expect(inlineTargetAt(chapter, start, end)).toEqual({
+      kind: 'selection',
+      start,
+      end,
+    })
+  })
+
+  it('targets the containing paragraph when caret is inside non-empty text', () => {
+    const caret = chapter.indexOf('档案员')
+    const target = inlineTargetAt(chapter, caret, caret)
+    expect(target.kind).toBe('paragraph')
+    expect(chapter.slice(target.start, target.end)).toBe('她数着潮声，想起档案员的话。')
+  })
+
+  it('targets cursor insertion on a blank line or empty chapter', () => {
+    const blankPos = chapter.indexOf('\n\n') + 1
+    expect(inlineTargetAt(chapter, blankPos, blankPos)).toEqual({
+      kind: 'cursor',
+      start: blankPos,
+      end: blankPos,
+    })
+    expect(inlineTargetAt('', 0, 0)).toEqual({
+      kind: 'cursor',
+      start: 0,
+      end: 0,
+    })
   })
 })

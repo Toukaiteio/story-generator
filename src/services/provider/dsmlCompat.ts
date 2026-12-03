@@ -43,7 +43,6 @@ function parseJsonWithFallback(raw: string): any {
           parsedObjects.push(parsed)
         }
       } catch {
-        // Skip malformed fragments.
       }
     }
     return parsedObjects.length ? parsedObjects : text
@@ -166,11 +165,10 @@ export function applyDsmlCompatToFunctionResponse(response: FunctionCallingRespo
 
   const cleanedContent = stripDsmlTags(content)
   const cleanedReasoning = stripDsmlTags(reasoning)
-  const nextContent = cleanedContent || (cleanedReasoning && !cleanedReasoning.startsWith('<|DSML|') ? cleanedReasoning : '') || null
 
   return {
     ...response,
-    content: nextContent,
+    content: cleanedContent || null,
     reasoning_content: cleanedReasoning || null,
     tool_calls: mergedCalls,
     finish_reason: mergedCalls.length ? 'tool_calls' : response.finish_reason,

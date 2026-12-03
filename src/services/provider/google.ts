@@ -27,7 +27,6 @@ export class GoogleAdapter implements ProviderAdapter {
         return parsed as Record<string, unknown>
       }
     } catch {
-      // Use text wrapper below.
     }
     return { result: raw }
   }

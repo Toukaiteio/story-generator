@@ -4,7 +4,6 @@
  * This interface documents the contract for context mutations.
  */
 export interface AgentContextData {
-  // Outline phase
   _outlineData?: {
     title: string
     synopsis: string
@@ -12,12 +11,10 @@ export interface AgentContextData {
   }
   _onOutlineUpdated?: (data: any) => Promise<void>
 
-  // Character phase
   _charactersData?: any[]
   _onCharactersUpdated?: (data: any) => Promise<void>
   _createdCharacters?: any[]
 
-  // Chapter planning
   _chapterOutlineData?: {
     chapterNumber: number
     title: string
@@ -30,7 +27,6 @@ export interface AgentContextData {
   }
   _onChapterOutlineUpdated?: (data: any) => Promise<void>
 
-  // Chapter titles
   _chapterTitlesData?: {
     chapterCount: number
     chapters: Array<{ chapterNumber: number; title: string; objective: string }>
@@ -41,20 +37,15 @@ export interface AgentContextData {
     objective: string
   }
 
-  // Writing
   _chapterDraftChunks?: string[]
   _chapterComplete?: boolean
 
-  // Proofreading & polishing
   _proofreadingIssues?: any[]
 
-  // Configuration refinement
   _refinedConfig?: any
 
-  // Story planner phases
   _storyPlannerPhase?: 'outline' | 'characters'
 
-  // Relationship tracking
   _relationshipEvents?: any[]
   _relationshipEventsFinalized?: boolean
 }

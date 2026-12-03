@@ -133,11 +133,19 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-function handleClickOutside(e: MouseEvent) {
-  const target = e.target as Node
-  if (containerRef.value?.contains(target)) return
-  if (panelRef.value?.contains(target)) return
-  if (submenuRef.value?.contains(target)) return
+function containsEventTarget(el: HTMLElement | undefined, event: Event): boolean {
+  if (!el) return false
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : []
+  if (path.includes(el)) return true
+  const target = event.target
+  return target instanceof Node && el.contains(target)
+}
+
+function handleClickOutside(event: Event) {
+  if (!open.value) return
+  if (containsEventTarget(containerRef.value, event)) return
+  if (containsEventTarget(panelRef.value, event)) return
+  if (containsEventTarget(submenuRef.value, event)) return
   close()
 }
 
@@ -145,14 +153,27 @@ function handleWindowChange() {
   if (open.value) close()
 }
 
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (open.value && event.key === 'Escape') {
+    event.preventDefault()
+    close()
+  }
+}
+
 onMounted(() => {
-  document.addEventListener('mousedown', handleClickOutside)
+  // Capture phase ensures outside clicks on canvas/pane widgets that stop
+  // propagation during bubbling still dismiss the menu reliably.
+  document.addEventListener('pointerdown', handleClickOutside, true)
+  document.addEventListener('keydown', onDocumentKeydown, true)
+  window.addEventListener('blur', handleWindowChange)
   window.addEventListener('resize', handleWindowChange)
   window.addEventListener('scroll', handleWindowChange)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', handleClickOutside)
+  document.removeEventListener('pointerdown', handleClickOutside, true)
+  document.removeEventListener('keydown', onDocumentKeydown, true)
+  window.removeEventListener('blur', handleWindowChange)
   window.removeEventListener('resize', handleWindowChange)
   window.removeEventListener('scroll', handleWindowChange)
 })

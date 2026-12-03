@@ -1,6 +1,7 @@
 export * from './engine'
 export * from './data'
 export * from './interactions'
+export * from './canvas'
 export * from './textTools'
 export * from './providerTools'
 export * from './projectFiles'
@@ -8,6 +9,9 @@ export * from './workspace'
 export * from './knowledge'
 export * from './writingStyles'
 export * from './vibe'
+export * from './agent'
+export * from './storyCreation'
+export * from './storyCreationAgent'
 
 export type {
   ElementKind,
@@ -17,6 +21,7 @@ export type {
   ElementStateProposal,
 } from '@/types/element'
 export type { SelectionAction, SelectionContext, StudioActions } from './interactions'
+export { SELECTION_DIRECTIVES } from './selectionActions'
 export {
   elementStateAt,
   elementsActiveAt,
@@ -107,7 +112,13 @@ export {
   type DiffDecision,
   type DiffReview,
 } from '@/services/diff/review'
-export { paragraphRangeAt, type InlineTextRange } from '@/services/diff/inlineRange'
+export {
+  inlineTargetAt,
+  paragraphRangeAt,
+  type InlineTarget,
+  type InlineTargetKind,
+  type InlineTextRange,
+} from '@/services/diff/inlineRange'
 export {
   buildInlineDiffLayout,
   INLINE_DIFF_CONTEXT_LINES,

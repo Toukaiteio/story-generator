@@ -1,10 +1,26 @@
 import { BaseAgent } from './base'
 import type { AgentType } from '@/types/agent'
 import type { ToolDefinition, ToolCall, ToolResult } from '@/services/provider/tools'
-import { containsMetaCommentary, countWords } from './validation'
+import { containsMetaCommentary, countWords, extractJsonPayload, stripCodeFence } from './validation'
 import { getRelationshipQueryTools, handleRelationshipQueryTool } from '@/services/relationship/tools'
 import { buildWritingFormatInstruction } from '@/services/writingFormat'
 import { getProofreadingSegmentTaskInstruction } from '@/services/generation/proofreadingTools'
+import { stepInstructionBlock, workflowPositionBlock } from './promptBlocks'
+
+/** Prose fallback: reasoning models may emit the issues JSON as text instead of the tool call. */
+function recoverIssuesFromText(response: string): any[] | null {
+  try {
+    const payload = JSON.parse(extractJsonPayload(stripCodeFence(response)))
+    const issues = Array.isArray(payload?.issues) ? payload.issues : null
+    if (!issues) return null
+    return issues.filter((item: any) =>
+      item
+      && typeof item.title === 'string' && item.title.trim()
+      && typeof item.explanation === 'string' && item.explanation.trim())
+  } catch {
+    return null
+  }
+}
 
 export class ProofreaderExpert extends BaseAgent {
   type: AgentType = 'proofreader'
@@ -106,7 +122,7 @@ Rules:
   }
 
   protected buildPrompt(context: Record<string, any>): string {
-    const { content, chapterTitle, chapterNumber, chapterOutline, characters, previousSummary, language, style, writingFormat, range, auditTarget } = context
+    const { content, chapterTitle, chapterNumber, chapterOutline, characters, previousSummary, canvasContext, stepInstruction, language, style, writingFormat, range, auditTarget } = context
 
     const isChunked = !!range
     const rangeInfo = range
@@ -124,7 +140,7 @@ Format: ${writingFormat || 'plaintext'}
 Compact Character Directory:
 ${characters || 'No characters'}
 
-Text:
+${workflowPositionBlock(canvasContext)}${stepInstructionBlock(stepInstruction)}Text:
 ${content}
 
 Use get_character_profile or relationship query tools only for specific character facts needed in this segment.
@@ -134,7 +150,6 @@ ${getProofreadingSegmentTaskInstruction()}
 Final response requirement: call report_proofreading_issues. If no issues are found, call report_proofreading_issues with {"issues": []}. Do not return text.`
     }
 
-    // For single-chunk processing, include full context
     return `Audit the following chapter for grammar, typos, and consistency issues. Do not rewrite it and do not return prose:
 
 Chapter: ${chapterNumber ? `${chapterNumber}. ` : ''}${chapterTitle}
@@ -153,7 +168,7 @@ ${characters}
 
 ${previousSummary ? `Previous Story Summary:\n${previousSummary}` : ''}
 
-Use get_character_profile for character details only when needed. Use relationship query tools for specific relationship checks, preferably with character IDs from the compact directory.
+${workflowPositionBlock(canvasContext)}${stepInstructionBlock(stepInstruction)}Use get_character_profile for character details only when needed. Use relationship query tools for specific relationship checks, preferably with character IDs from the compact directory.
 
 Required final action:
 Call report_proofreading_issues with concrete issues. For each issue, provide the exact excerpt, a clear explanation, and a suggested fix. If no issues are found, call report_proofreading_issues with {"issues": []}.`
@@ -189,6 +204,13 @@ Call report_proofreading_issues with concrete issues. For each issue, provide th
       return issues
     }
 
+    const recovered = recoverIssuesFromText(response)
+    if (recovered) {
+      context._issues = [...(context._issues || []), ...recovered]
+      context._proofreadingReported = true
+      return issues
+    }
+
     const isChunked = !!context.range
     if (isChunked) {
       issues.push('Chunked proofreading must use report_proofreading_issues tool. Focus only on this segment and report concrete issues found.')
@@ -200,7 +222,7 @@ Call report_proofreading_issues with concrete issues. For each issue, provide th
   }
 
   protected buildRepairPrompt(context: Record<string, any>, previousResponse: string, issues: string[]): string {
-    const { content, chapterTitle, chapterNumber, language, writingFormat, range } = context
+    const { content, chapterTitle, chapterNumber, language, writingFormat, range, stepInstruction } = context
     const isChunked = !!range
 
     if (isChunked) {
@@ -213,7 +235,7 @@ Chapter: ${chapterNumber ? `${chapterNumber}. ` : ''}${chapterTitle}
 Language: ${language || 'English'}
 Format: ${writingFormat || 'plaintext'}
 
-Text segment:
+${stepInstructionBlock(stepInstruction)}Text segment:
 ${content}
 
 Action: Call report_proofreading_issues with concrete issues found. If no issues are found, call report_proofreading_issues with {"issues": []}.`
@@ -223,7 +245,7 @@ Action: Call report_proofreading_issues with concrete issues found. If no issues
 
 Audit chapter ${chapterNumber ? `${chapterNumber}. ` : ''}${chapterTitle} for grammar, typos, consistency, and pacing issues. Do not rewrite it.
 
-Text (${countWords(content)} words):
+${stepInstructionBlock(stepInstruction)}Text (${countWords(content)} words):
 ${content}
 
 Action: Call report_proofreading_issues with each issue you find. If no issues are found, call report_proofreading_issues with {"issues": []}.`

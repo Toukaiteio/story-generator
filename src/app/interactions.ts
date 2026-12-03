@@ -1,17 +1,15 @@
+import type { SelectionAction, SelectionContext } from './selectionActions'
 import { useStoryProject, useModelCatalog } from './data'
 import { useStoryEngine } from './engine'
 import { providerManager } from '@/services/provider'
 import { runAgentLoop, runStructuredLoop } from '@/services/agent/loop'
-import { extractElementProposals } from '@/services/elements/extract'
-import {
-  applyElementProposals as mergeElementProposals,
-  buildElementContextForChapter,
-  createElement,
-  elementStateAt,
-  latestElementState,
-  normalizeElementAliases,
-} from '@/services/elements'
+import { runInlineAgentTurn, type InlineAgentTurnResult } from '@/services/agent/inlineSession'
+import { getCreateElementTool, handleCreateElementToolCall } from '@/services/agent/elementTool'
+import type { ToolCall } from '@/services/provider/tools'
+import { buildElementContextForChapter } from '@/services/elements'
 import { buildCharacterContextForTask, buildPreviousSummary } from '@/services/pipeline/context'
+import { getCanvasContextForChapter } from '@/services/pipeline/runtime'
+import { stepInstructionBlock } from '@/services/agent/promptBlocks'
 import { buildProjectStylePrompt } from '@/services/writingStyle/skill'
 import {
   auditHumanText,
@@ -21,36 +19,18 @@ import {
 } from '@/services/humanizer'
 import { getUsableAgentModelRef } from '@/stores/generation/helpers'
 import { generateId } from '@/lib/id'
-import type { ElementKind, ElementState, ElementStateProposal, StoryElement } from '@/types/element'
-import type { ChapterOutline } from '@/types/chapter'
+import type { ElementStateProposal } from '@/types/element'
+import type { Chapter, ChapterOutline } from '@/types/chapter'
 import type { StoryProject } from '@/types/project'
 import type { AgentType } from '@/types/agent'
+import { SELECTION_DIRECTIVES, EDITOR_SYSTEM } from './selectionActions'
+import { createElementActions } from './elementActions'
+import { resolveModel } from './modelResolver'
+import { countWords } from './textTools'
+export type { SelectionAction, SelectionContext } from './selectionActions'
 
-export type SelectionAction = 'deepen' | 'trim' | 'show' | 'dialogue' | 'fix' | 'custom'
 
-const SELECTION_DIRECTIVES: Record<Exclude<SelectionAction, 'custom'>, string> = {
-  deepen: 'Deepen the selected prose: add sensory grounding, subtext, and interiority. Keep the events and meaning identical.',
-  trim: 'Tighten the selected prose. Cut filler, redundancy, and over-explaining. Preserve voice and all story facts.',
-  show: 'Convert telling into showing: play the moment out in action, gesture, and dialogue. Keep length proportional.',
-  dialogue: 'Re-express the selected prose as or with natural dialogue where it earns its place. Keep narration minimal.',
-  fix: 'Fix grammar, punctuation, and clarity in the selected prose. Change nothing else.',
-}
 
-const EDITOR_SYSTEM = 'You are a line editor for a novel. You return only replacement prose, no commentary, no quotes around the result, no explanation.'
-
-export interface SelectionContext {
-  chapterTitle: string
-  chapterNumber: number
-  before: string
-  after: string
-}
-
-export interface ElementDraft {
-  kind: ElementKind
-  name: string
-  aliases?: string[]
-  characterId?: string
-}
 
 export interface ChapterPlanDraft {
   title: string
@@ -64,6 +44,11 @@ export interface StorySeedDraft {
   targetReader: string
   chapterCount: number
   outline: string
+  /** One planned chapter per outline entry, created as real chapters on accept. */
+  chapters: Array<{
+    title: string
+    objective: string
+  }>
   characters: Array<{
     name: string
     role: string
@@ -75,19 +60,9 @@ export interface StorySeedDraft {
   }>
 }
 
-function resolveModel(role: AgentType) {
-  const catalog = useModelCatalog()
-  providerManager.setProviders(catalog.providers)
-  const modelRef = catalog.getAvailableModelRefForRole(role)
-  if (!modelRef) {
-    throw new Error('No model available. Configure an active provider first.')
-  }
-  const model = catalog.getModelByRef(modelRef)
-  return { modelRef, contextTokens: model?.model.contextTokens ?? null }
-}
-
 function buildStudioContext(project: StoryProject, chapterIndex: number): string[] {
   const style = buildProjectStylePrompt(project)
+  const chapter = project.chapters[chapterIndex]
   const blocks = [
     `Project: ${project.name}. Genre: ${project.genre}. Reader: ${project.targetReader}. Language: ${project.language}.`,
     project.outline ? `Story outline:\n${project.outline}` : '',
@@ -95,6 +70,7 @@ function buildStudioContext(project: StoryProject, chapterIndex: number): string
     `Characters:\n${buildCharacterContextForTask(project.characters, 'writing')}`,
     buildElementContextForChapter(project.elements, chapterIndex),
     buildPreviousSummary(project, chapterIndex),
+    chapter ? getCanvasContextForChapter(project, chapter) : '',
   ]
   return blocks.filter(Boolean)
 }
@@ -110,11 +86,22 @@ export function useStudioActions() {
     return project
   }
 
+  const elementActions = createElementActions(requireProject)
+
+  /** Lets ad-hoc rewrite loops register new concepts through the same store path as the workflow tool. */
+  function conceptCreationTools(chapterIndex: number) {
+    return {
+      tools: [getCreateElementTool()],
+      executeTool: (toolCall: ToolCall) =>
+        handleCreateElementToolCall(toolCall, requireProject().id, chapterIndex),
+    }
+  }
+
   async function improveSelection(
     action: SelectionAction,
     selection: string,
     context: SelectionContext,
-    options: { instruction?: string; signal?: AbortSignal } = {},
+    options: { instruction?: string; onToken?: (token: string) => void; signal?: AbortSignal } = {},
   ): Promise<string> {
     const project = requireProject()
     const { modelRef, contextTokens } = resolveModel('editingAI')
@@ -123,24 +110,28 @@ export function useStudioActions() {
       : SELECTION_DIRECTIVES[action]
     if (!directive) throw new Error('No instruction given.')
 
-    const result = await runAgentLoop({
-      modelRef,
-      contextTokens,
-      system: EDITOR_SYSTEM,
-      contextBlocks: buildStudioContext(project, Math.max(0, context.chapterNumber - 1)),
-      prompt: [
-        `Chapter ${context.chapterNumber}: ${context.chapterTitle}`,
-        'Text before the selection (do not rewrite it):',
-        context.before || '(chapter start)',
-        'Text after the selection (do not rewrite it):',
-        context.after || '(chapter end)',
-        `Selection to rewrite:\n${selection}`,
-        directive,
-      ].join('\n\n'),
-      temperature: 0.6,
-      maxTokens: 3072,
-      signal: options.signal,
-    })
+    const result = await runAgentLoop(
+      {
+        modelRef,
+        contextTokens,
+        ...conceptCreationTools(Math.max(0, context.chapterNumber - 1)),
+        system: EDITOR_SYSTEM,
+        contextBlocks: buildStudioContext(project, Math.max(0, context.chapterNumber - 1)),
+        prompt: [
+          `Chapter ${context.chapterNumber}: ${context.chapterTitle}`,
+          'Text before the selection (do not rewrite it):',
+          context.before || '(chapter start)',
+          'Text after the selection (do not rewrite it):',
+          context.after || '(chapter end)',
+          `Selection to rewrite:\n${selection}`,
+          directive,
+        ].join('\n\n'),
+        temperature: 0.6,
+        maxTokens: 3072,
+        signal: options.signal,
+      },
+      { onToken: options.onToken },
+    )
     return result.content.trim()
   }
 
@@ -159,6 +150,7 @@ export function useStudioActions() {
       {
         modelRef,
         contextTokens,
+        ...conceptCreationTools(chapterIndex),
         system: 'You are the author writing this novel. Continue the chapter seamlessly from the anchor. Return only story prose that directly continues the last sentence. Match the established voice, tense, and person. Do not repeat the anchor, add headings, or summarize.',
         contextBlocks: buildStudioContext(project, chapterIndex),
         prompt: [
@@ -167,7 +159,7 @@ export function useStudioActions() {
           'Chapter so far (anchor):\n' + (anchor || '(empty — begin the chapter from its outline)'),
         ].filter(Boolean).join('\n\n'),
         temperature: 0.8,
-        maxTokens: 4096,
+        maxTokens: 8192,
         signal: options.signal,
       },
       { onToken: options.onToken },
@@ -214,8 +206,9 @@ export function useStudioActions() {
           'Keep every fact, story beat, and character voice. Do not shorten the scene or add new events.',
         ].join('\n\n'),
         temperature: 0.5,
-        maxTokens: 4096,
+        maxTokens: 8192,
         signal: options.signal,
+        language: project.language,
       }, { onToken: options.onToken })
       current = result.content.trim()
       audit = auditHumanText(current)
@@ -264,13 +257,13 @@ export function useStudioActions() {
       contextBlocks: buildStudioContext(project, Math.max(0, chapterIndex)),
       prompt: `Brief me as of the end of chapter ${(chapterIndex >= 0 ? chapterIndex : project.chapters.length - 1) + 1}.`,
       temperature: 0.4,
-      maxTokens: 1024,
+      maxTokens: 4096,
     })
     return result.content.trim()
   }
 
   async function proposeChapterPlan(
-    options: { chapterId?: string; afterChapterId?: string } = {},
+    options: { chapterId?: string; afterChapterId?: string; instruction?: string } = {},
   ): Promise<ChapterPlanDraft> {
     const project = requireProject()
     const target = options.chapterId
@@ -288,11 +281,13 @@ export function useStudioActions() {
     const payload = await runStructuredLoop({
       modelRef,
       contextTokens,
-      system: `You are a story architect. Propose a chapter plan that follows the outline and the current state of the world. Respond with JSON only: {"title":"...","outline":{"objective":"...","conflict":"...","keyEvents":["..."],"characterActions":["..."],"infoReveals":["..."],"endingHook":"..."}}. keyEvents: 3-5 concrete beats. characterActions: what each involved character does. infoReveals: what the reader learns. endingHook: the pull into the next chapter.`,
+      system: `You are a story architect. Propose a chapter plan that follows the outline and the current state of the world. Write every field in ${project.language || 'the project language'}. Respond with JSON only: {"title":"...","outline":{"objective":"...","conflict":"...","keyEvents":["..."],"characterActions":["..."],"infoReveals":["..."],"endingHook":"..."}}. keyEvents: 3-5 concrete beats. characterActions: what each involved character does. infoReveals: what the reader learns. endingHook: the pull into the next chapter.`,
       contextBlocks: [
         `Story outline:\n${project.outline || '(none yet)'}`,
         `Characters:\n${buildCharacterContextForTask(project.characters, 'outlining')}`,
         buildElementContextForChapter(project.elements, nextIndex),
+        target ? getCanvasContextForChapter(project, target) : '',
+        stepInstructionBlock(options.instruction),
         anchor?.summary ? `Previous chapter summary (ch ${anchor.index + 1}): ${anchor.summary}` : '',
         anchor ? `Previous chapter plan: ${JSON.stringify(anchor.outline)}` : '',
         target?.summary ? `Current chapter summary: ${target.summary}` : '',
@@ -302,7 +297,7 @@ export function useStudioActions() {
         ? `Rework the plan for chapter ${target.index + 1}.`
         : `Propose chapter ${nextIndex + 1} of ${project.chapterConfig?.maxChapters ?? project.chapterCount}.`,
       temperature: 0.7,
-      maxTokens: 2048,
+      maxTokens: 8192,
     })
 
     return {
@@ -354,79 +349,36 @@ export function useStudioActions() {
     })
   }
 
-  async function proposeElementStates(chapterId: string, signal?: AbortSignal): Promise<ElementStateProposal[]> {
+  async function createBlankChapter(options: { title?: string } = {}): Promise<Chapter> {
     const project = requireProject()
-    const chapterIndex = project.chapters.findIndex(item => item.id === chapterId)
-    const chapter = project.chapters[chapterIndex]
-    if (!chapter || !chapter.content.trim()) throw new Error('Chapter has no content to analyze.')
-    const { modelRef } = resolveModel('relationshipTracker')
-    return extractElementProposals(project, chapter.content, chapterIndex, modelRef, signal)
-  }
-
-  async function applyElementProposals(proposals: ElementStateProposal[]): Promise<void> {
-    const project = requireProject()
-    const elements = mergeElementProposals(project.elements ?? [], proposals)
-    await projectStore.updateProject(project.id, { elements })
-  }
-
-  async function addElement(draft: ElementDraft): Promise<void> {
-    const project = requireProject()
-    const element = createElement({ kind: draft.kind, name: draft.name, aliases: draft.aliases, characterId: draft.characterId })
+    const now = new Date().toISOString()
+    const nextIndex = project.chapters.reduce((max, item) => Math.max(max, item.index), -1) + 1
+    const chapter: Chapter = {
+      id: generateId(),
+      index: nextIndex,
+      title: options.title?.trim() || `Chapter ${nextIndex + 1}`,
+      outline: {
+        objective: '',
+        conflict: '',
+        keyEvents: [],
+        characterActions: [],
+        infoReveals: [],
+        endingHook: '',
+      },
+      content: '',
+      proofreadingIssues: [],
+      contentVersions: [],
+      polishedContent: '',
+      status: 'draft',
+      summary: '',
+      characterStateUpdates: {},
+      createdAt: now,
+      updatedAt: now,
+    }
     await projectStore.updateProject(project.id, {
-      elements: [...(project.elements ?? []), element],
+      chapters: [...project.chapters, chapter],
     })
-  }
-
-  async function removeElement(elementId: string): Promise<void> {
-    const project = requireProject()
-    await projectStore.updateProject(project.id, {
-      elements: (project.elements ?? []).filter(item => item.id !== elementId),
-    })
-  }
-
-  async function setElementAliases(elementId: string, aliases: string[]): Promise<void> {
-    const project = requireProject()
-    const elements = (project.elements ?? []).map(element =>
-      element.id === elementId
-        ? { ...element, aliases: normalizeElementAliases(aliases, element.name), updatedAt: new Date().toISOString() }
-        : element
-    )
-    await projectStore.updateProject(project.id, { elements })
-  }
-
-  async function linkElementCharacter(elementId: string, characterId: string | null): Promise<void> {
-    const project = requireProject()
-    const elements = (project.elements ?? []).map(element =>
-      element.id === elementId
-        ? { ...element, characterId: characterId?.trim() || undefined, updatedAt: new Date().toISOString() }
-        : element
-    )
-    await projectStore.updateProject(project.id, { elements })
-  }
-
-  async function updateElementStates(elementId: string, states: ElementState[]): Promise<void> {
-    const project = requireProject()
-    await projectStore.updateProject(project.id, {
-      elements: (project.elements ?? []).map(element =>
-        element.id === elementId
-          ? { ...element, states: [...states].sort((a, b) => a.chapterIndex - b.chapterIndex), updatedAt: new Date().toISOString() }
-          : element
-      ),
-    })
-  }
-
-  async function setElementStatus(elementId: string, status: ElementState['status']): Promise<void> {
-    const project = requireProject()
-    const elements = (project.elements ?? []).map(element =>
-      element.id === elementId && latestElementState(element)
-        ? {
-            ...element,
-            states: element.states.map((state, index) =>
-              index === element.states.length - 1 ? { ...state, status } : state),
-          }
-        : element
-    )
-    await projectStore.updateProject(project.id, { elements })
+    return chapter
   }
 
   async function askCopilot(
@@ -452,7 +404,7 @@ export function useStudioActions() {
         history: options.history,
         prompt,
         temperature: 0.7,
-        maxTokens: 3072,
+        maxTokens: 8192,
         signal: options.signal,
       },
       { onToken: options.onToken },
@@ -460,7 +412,7 @@ export function useStudioActions() {
     return result.content.trim()
   }
 
-  async function proofreadChapter(chapterId: string): Promise<void> {
+  async function proofreadChapter(chapterId: string, instruction = ''): Promise<void> {
     const project = requireProject()
     const chapter = project.chapters.find(item => item.id === chapterId)
     if (!chapter) throw new Error('Chapter not found.')
@@ -475,6 +427,7 @@ export function useStudioActions() {
         chapter.outline.objective ? `Chapter plan: ${JSON.stringify(chapter.outline)}` : '',
         `Compact characters:\n${buildCharacterContextForTask(project.characters, 'proofreading')}`,
         buildPreviousSummary(project, chapter.index),
+        getCanvasContextForChapter(project, chapter),
       ].filter(Boolean).join('\n\n')
       const issues = await engine.proofreadContent(prompt, chapter.content, project.id)
       await engine.saveProofreadingIssues(project.id, chapter.id, issues, chapter.content)
@@ -487,22 +440,96 @@ export function useStudioActions() {
    * Returns polished text without persisting it. Every polish entry point opens
    * a diff review; only an explicit accept writes the chapter.
    */
-  async function polishChapter(chapterId: string): Promise<string> {
+  async function polishChapter(chapterId: string, instruction = ''): Promise<string> {
     const project = requireProject()
     const chapter = project.chapters.find(item => item.id === chapterId)
     if (!chapter) throw new Error('Chapter not found.')
     const engine = useStoryEngine()
-    return engine.polishChapterPreview(project.id, chapterId, chapter.proofreadingIssues)
+    return engine.polishChapterPreview(project.id, chapterId, chapter.proofreadingIssues, instruction)
   }
 
-  /** Inline Ctrl+I rewrite: one instruction, the given passage, nothing saved. */
-  async function inlineRewrite(
-    instruction: string,
-    original: string,
-    context: SelectionContext,
-    options: { signal?: AbortSignal } = {},
-  ): Promise<string> {
-    return improveSelection('custom', original, context, { instruction, ...options })
+  /**
+   * Inline Ctrl+I turn against the persistent inline agent session. Context is
+   * disclosed progressively through tools; the session owns the stable prefix,
+   * the transcript, and the 8-hour idle window.
+   */
+  async function inlineAgentTurn(
+    payload: {
+      directive: string
+      original: string
+      text: string
+      range: { start: number; end: number }
+      chapterNumber: number
+      chapterTitle: string
+    },
+    options: { onToken?: (token: string) => void; signal?: AbortSignal } = {},
+  ): Promise<InlineAgentTurnResult> {
+    const directive = payload.directive.trim()
+    if (!directive) throw new Error('No instruction given.')
+    const project = requireProject()
+    const chapterIndex = Math.max(0, payload.chapterNumber - 1)
+    const chapter = project.chapters[chapterIndex]
+    const catalog = useModelCatalog()
+    const { modelRef } = resolveModel('editingAI')
+
+    return runInlineAgentTurn({
+      facts: {
+        projectId: project.id,
+        chapterId: chapter?.id ?? `chapter-${chapterIndex}`,
+        name: project.name,
+        genre: project.genre,
+        targetReader: project.targetReader,
+        language: project.language,
+      },
+      snapshot: {
+        chapterNumber: payload.chapterNumber,
+        chapterTitle: payload.chapterTitle,
+        text: payload.text,
+        range: payload.range,
+        original: payload.original,
+      },
+      directive,
+      data: {
+        storyFacts: () => [
+          project.outline ? `Story outline:\n${project.outline}` : '',
+          project.theme ? `Theme: ${project.theme}` : '',
+        ].filter(Boolean).join('\n\n'),
+        characters: () => buildCharacterContextForTask(project.characters, 'writing'),
+        styleGuide: () => buildProjectStylePrompt(project),
+        chapterContext: () => [
+          chapter?.outline.objective ? `Chapter objective: ${chapter.outline.objective}` : '',
+          buildPreviousSummary(project, chapterIndex),
+          buildElementContextForChapter(project.elements, chapterIndex),
+          chapter ? getCanvasContextForChapter(project, chapter) : '',
+        ].filter(Boolean).join('\n\n'),
+        chapterBriefs: () => project.chapters
+          .slice()
+          .sort((a, b) => a.index - b.index)
+          .map(item => ({
+            number: item.index + 1,
+            title: item.title,
+            words: countWords(item.content || item.polishedContent),
+            brief: (item.outline.objective || item.summary || '').slice(0, 140),
+          })),
+        chapterContent: chapterNumber => {
+          const item = project.chapters[chapterNumber - 1]
+          return item ? (item.content || item.polishedContent) : null
+        },
+        projectMeta: () => [
+          `Name: ${project.name}`,
+          `Genre: ${project.genre || '(unset)'}`,
+          `Target reader: ${project.targetReader || '(unset)'}`,
+          `Language: ${project.language || '(unset)'}`,
+          project.theme ? `Theme: ${project.theme}` : '',
+          `Chapters: ${project.chapters.length}`,
+        ].filter(Boolean).join('\n'),
+      },
+      modelRef,
+      maxTokens: catalog.toolWorkflowSettings.inlineMaxOutputTokens,
+      contextTokens: catalog.toolWorkflowSettings.inlineContextTokens,
+      signal: options.signal,
+      onToken: options.onToken,
+    })
   }
 
   /** Runs the saved proofreading issues through the polisher and returns the text. */
@@ -533,7 +560,7 @@ export function useStudioActions() {
         ? 'Expand and tighten this outline into the story blueprint.'
         : 'Write the story blueprint from the project premise.',
       temperature: 0.7,
-      maxTokens: 2048,
+      maxTokens: 8192,
       signal: options.signal,
     })
     const outline = String(payload.outline ?? '').trim()
@@ -543,27 +570,45 @@ export function useStudioActions() {
 
   async function draftStorySeed(
     idea: string,
-    options: { language?: string; signal?: AbortSignal } = {},
+    options: {
+      language?: string
+      targetChapters?: number
+      onToken?: (token: string) => void
+      signal?: AbortSignal
+    } = {},
   ): Promise<StorySeedDraft> {
+    const targetChapters = Math.max(1, Math.min(99, Math.trunc(options.targetChapters ?? 12)))
     const { modelRef, contextTokens } = resolveModel('storyPlanner')
     const payload = await runStructuredLoop({
       modelRef,
       contextTokens,
-      system: `You are a story architect. Expand a seed idea into a novel blueprint. Respond with JSON only: {"name","theme","genre","targetReader","chapterCount","outline","characters":[{"name","role":"protagonist|antagonist|supporting|minor","personality":[],"appearance","motivation","goals","conflicts"}]}. The outline is the complete chapter-by-chapter master outline as plain text. 4-8 characters. Never invent real-world brands or real people.`,
+      system: `You are a story architect. Expand a seed idea into a novel blueprint. Respond with JSON only: {"name","theme","genre","targetReader","chapterCount","outline","chapters":[{"title","objective"}],"characters":[{"name","role":"protagonist|antagonist|supporting|minor","personality":[],"appearance","motivation","goals","conflicts"}]}. Plan exactly ${targetChapters} chapters: "chapterCount" must be exactly ${targetChapters}, the "chapters" array must contain exactly ${targetChapters} entries in reading order (one-line title plus one-sentence objective each), and the outline must cover every one of those chapters in order. The outline is the complete chapter-by-chapter master outline as plain text. 4-8 characters. Never invent real-world brands or real people.`,
       contextBlocks: options.language ? [`Language: ${options.language}`] : [],
       prompt: `Seed idea: ${idea}`,
       temperature: 0.8,
-      maxTokens: 4096,
+      maxTokens: 16384,
       signal: options.signal,
-    })
+    }, { onToken: options.onToken })
+
+    const chapterCount = Math.max(1, Math.min(99, Number(payload.chapterCount) || targetChapters))
+    const chapters = Array.isArray(payload.chapters)
+      ? payload.chapters.slice(0, chapterCount).map((item: any, index: number) => ({
+          title: String(item?.title ?? '').trim(),
+          objective: String(item?.objective ?? '').trim(),
+        }))
+      : []
+    while (chapters.length < chapterCount) {
+      chapters.push({ title: `Chapter ${chapters.length + 1}`, objective: '' })
+    }
 
     return {
       name: String(payload.name ?? '').trim(),
       theme: String(payload.theme ?? '').trim(),
       genre: String(payload.genre ?? '').trim(),
       targetReader: String(payload.targetReader ?? '').trim(),
-      chapterCount: Math.max(1, Math.min(99, Number(payload.chapterCount) || 8)),
+      chapterCount,
       outline: String(payload.outline ?? '').trim(),
+      chapters,
       characters: Array.isArray(payload.characters)
         ? payload.characters.map((item: any) => ({
             name: String(item?.name ?? '').trim(),
@@ -588,32 +633,15 @@ export function useStudioActions() {
     proposeChapterPlan,
     acceptChapterPlan,
     applyChapterPlan,
+    createBlankChapter,
     proofreadChapter,
     polishChapter,
-    inlineRewrite,
+    inlineAgentTurn,
     polishSelection,
-    proposeElementStates,
-    applyElementProposals,
-    addElement,
-    setElementAliases,
-    removeElement,
-    setElementStatus,
-    updateElementStates,
-    linkElementCharacter,
+    ...elementActions,
     draftStorySeed,
     expandStoryOutline,
   }
 }
 
 export type StudioActions = ReturnType<typeof useStudioActions>
-
-export function describeElement(element: StoryElement): string {
-  const state = latestElementState(element)
-  if (!state) return ''
-  return [state.status, state.summary].filter(Boolean).join(' — ')
-}
-
-export function elementSummaryAt(element: StoryElement, chapterIndex: number): string {
-  const state = elementStateAt(element, chapterIndex)
-  return state?.summary ?? ''
-}

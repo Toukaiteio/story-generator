@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { SidebarItem, Toast } from '@/types/common'
+import type { StudioView } from '@/types/studio'
 import { readJsonStorage, writeJsonStorage } from '@/lib/storage'
 import { i18n, setI18nLocale, translatePhrase, type AppLocale } from '@/i18n'
 
@@ -18,6 +19,15 @@ interface PersistedUiState {
   editingAiModelRef: string
   customSystemPrompt: string
   aiSidebarWidth: number
+  autoConceptScan: boolean
+  autoParagraphIndent: boolean
+  workspaceView: StudioView
+  lastStudioView: StudioView
+  workspaceChapterId: string | null
+  studioRailExpanded: boolean
+  agentYoloMode: boolean
+  agentSidebarTab: 'sessions' | 'chapters'
+  studioSidebarOpen: boolean
 }
 
 interface ChapterEditorDraft {
@@ -41,6 +51,13 @@ const normalizeAiSidebarWidth = (value: unknown) => {
   return Math.max(300, Math.min(720, Math.round(width)))
 }
 
+const STUDIO_VIEWS: StudioView[] = ['agent', 'canvas', 'manuscript', 'story', 'elements', 'focus']
+const STUDIO_TAB_VIEWS: StudioView[] = ['agent', 'canvas', 'manuscript', 'story', 'elements']
+
+function isStudioView(value: unknown): value is StudioView {
+  return STUDIO_VIEWS.includes(value as StudioView)
+}
+
 export const useUiStore = defineStore('ui', () => {
   const persisted = readJsonStorage<Partial<PersistedUiState>>(UI_STORAGE_KEY, {})
   const activeSidebarItem = ref<SidebarItem>(isSidebarItem(persisted.activeSidebarItem) ? persisted.activeSidebarItem : 'projects')
@@ -60,6 +77,14 @@ export const useUiStore = defineStore('ui', () => {
       : DEFAULT_CUSTOM_SYSTEM_PROMPT
   )
   const aiSidebarWidth = ref<number>(normalizeAiSidebarWidth(persisted.aiSidebarWidth))
+  const agentSidebarTab = ref<'sessions' | 'chapters'>(persisted.agentSidebarTab === 'chapters' ? 'chapters' : 'sessions')
+  const studioSidebarOpen = ref<boolean>(persisted.studioSidebarOpen !== false)
+  const autoConceptScan = ref<boolean>(persisted.autoConceptScan !== false)
+  const autoParagraphIndent = ref<boolean>(persisted.autoParagraphIndent !== false)
+  const workspaceView = ref<StudioView>(isStudioView(persisted.workspaceView) ? persisted.workspaceView : 'agent')
+  const lastStudioView = ref<StudioView>(
+    STUDIO_TAB_VIEWS.includes(persisted.lastStudioView as StudioView) ? persisted.lastStudioView as StudioView : 'agent',
+  )
   const unsavedWorkspaceNodes = ref<Record<string, boolean>>({})
   const chapterEditorDrafts = ref<Record<string, ChapterEditorDraft>>({})
   const toasts = ref<Toast[]>([])
@@ -68,12 +93,12 @@ export const useUiStore = defineStore('ui', () => {
   const modelsOpen = ref(false)
   const settingsOpen = ref(false)
   const commandMenu = ref<'new-project' | 'palette' | null>(null)
-  const workspaceChapterId = ref<string | null>(null)
+  const workspaceChapterId = ref<string | null>(typeof persisted.workspaceChapterId === 'string' ? persisted.workspaceChapterId : null)
   const workspaceElementId = ref<string | null>(null)
   const workspaceCharacterId = ref<string | null>(null)
-  const workspaceView = ref<'story' | 'board' | 'manuscript' | 'elements'>('board')
   const workspaceCopilotOpen = ref(false)
-  const studioRailExpanded = ref(false)
+  const studioRailExpanded = ref(persisted.studioRailExpanded !== false)
+  const agentYoloMode = ref(persisted.agentYoloMode === true)
   const elementTimelineChapter = ref<number | null>(null)
   const storyConfigOpen = ref(false)
   const pendingCommand = ref<{ name: string; nonce: number } | null>(null)
@@ -103,6 +128,15 @@ export const useUiStore = defineStore('ui', () => {
       editingAiModelRef: editingAiModelRef.value,
       customSystemPrompt: customSystemPrompt.value,
       aiSidebarWidth: aiSidebarWidth.value,
+      autoConceptScan: autoConceptScan.value,
+      autoParagraphIndent: autoParagraphIndent.value,
+      workspaceView: workspaceView.value,
+      lastStudioView: lastStudioView.value,
+      workspaceChapterId: workspaceChapterId.value,
+      studioRailExpanded: studioRailExpanded.value,
+      agentYoloMode: agentYoloMode.value,
+      agentSidebarTab: agentSidebarTab.value,
+      studioSidebarOpen: studioSidebarOpen.value,
     }
     writeJsonStorage(UI_STORAGE_KEY, nextState)
   }
@@ -129,6 +163,10 @@ export const useUiStore = defineStore('ui', () => {
 
   function setAiSidebarWidth(value: number) {
     aiSidebarWidth.value = normalizeAiSidebarWidth(value)
+  }
+
+  function setAutoParagraphIndent(value: boolean) {
+    autoParagraphIndent.value = value
   }
 
   function setLanguage(lang: Language) {
@@ -235,6 +273,18 @@ export const useUiStore = defineStore('ui', () => {
   watch(editingAiModelRef, persistState)
   watch(customSystemPrompt, persistState)
   watch(aiSidebarWidth, persistState)
+  watch(agentSidebarTab, persistState)
+  watch(studioSidebarOpen, persistState)
+  watch(autoConceptScan, persistState)
+  watch(autoParagraphIndent, persistState)
+  watch(workspaceView, value => {
+    if (value !== 'focus') lastStudioView.value = value
+    persistState()
+  })
+  watch(lastStudioView, persistState)
+  watch(workspaceChapterId, persistState)
+  watch(studioRailExpanded, persistState)
+  watch(agentYoloMode, persistState)
 
   return {
     activeSidebarItem,
@@ -246,6 +296,10 @@ export const useUiStore = defineStore('ui', () => {
     editingAiModelRef,
     customSystemPrompt,
     aiSidebarWidth,
+    agentSidebarTab,
+    studioSidebarOpen,
+    autoConceptScan,
+    autoParagraphIndent,
     unsavedWorkspaceNodes,
     chapterEditorDrafts,
     toasts,
@@ -258,8 +312,10 @@ export const useUiStore = defineStore('ui', () => {
     workspaceElementId,
     workspaceCharacterId,
     workspaceView,
+    lastStudioView,
     workspaceCopilotOpen,
     studioRailExpanded,
+    agentYoloMode,
     elementTimelineChapter,
     storyConfigOpen,
     pendingCommand,
@@ -279,6 +335,7 @@ export const useUiStore = defineStore('ui', () => {
     setEditingAiModelRef,
     setCustomSystemPrompt,
     setAiSidebarWidth,
+    setAutoParagraphIndent,
     t,
     text,
     addToast,

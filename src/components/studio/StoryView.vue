@@ -137,10 +137,17 @@ const headerActions = computed<DropdownItem[]>(() => [
   })),
 ])
 
-onMounted(() => nextTick(syncOutlineHeight))
+// The measured height can go stale when fonts or layout settle after mount,
+// which would clip the blueprint behind overflow:hidden until an edit.
+onMounted(() => {
+  nextTick(syncOutlineHeight)
+  document.fonts?.ready.then(syncOutlineHeight)
+  window.addEventListener('resize', syncOutlineHeight)
+})
 
 onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer)
+  window.removeEventListener('resize', syncOutlineHeight)
   void saveOutline()
 })
 </script>
@@ -217,7 +224,7 @@ onBeforeUnmount(() => {
       <textarea
         ref="outlineEl"
         v-model="outline"
-        class="w-full resize-none rounded-ios-lg bg-surface-1 px-6 py-5 text-base leading-[1.75] text-text-primary shadow-ios-pill outline-none transition-shadow placeholder:text-text-muted focus:ring-2 focus:ring-inset focus:ring-accent/30"
+        class="w-full resize-none bg-surface-1 px-6 py-5 text-base leading-[1.75] text-text-primary outline-none placeholder:text-text-muted"
         :style="{ height: outlineHeight }"
         :placeholder="tr('Write the story blueprint. The copilot expands it on request.')"
       />

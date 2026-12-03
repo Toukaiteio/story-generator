@@ -240,15 +240,12 @@ async function polish() {
       v-if="open"
       class="flex w-[360px] max-w-full shrink-0 flex-col overflow-hidden rounded-ios-lg bg-surface-2/60"
     >
-      <header class="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-3">
+      <header class="flex shrink-0 items-center justify-between gap-2 px-3 pb-2 pt-3">
         <div class="flex min-w-0 items-center gap-2">
           <span class="flex h-8 w-8 items-center justify-center rounded-full bg-surface-1 text-accent shadow-ios-pill">
             <Sparkles :size="16" />
           </span>
-          <div class="min-w-0">
-            <p class="truncate text-caption font-semibold text-text-primary">{{ tr('Copilot') }}</p>
-            <p class="truncate text-meta text-text-muted">{{ chapter?.title || tr('Whole project') }}</p>
-          </div>
+          <p class="truncate text-caption font-semibold text-text-primary">{{ tr('Copilot') }}</p>
         </div>
         <div class="flex shrink-0 items-center gap-1">
           <BaseDropdown :items="overflowItems" :width="200">
@@ -264,7 +261,7 @@ async function polish() {
         </div>
       </header>
 
-      <div ref="list" class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-6 pt-4">
+      <div ref="list" class="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 pb-3 pt-2">
         <TodoListStatus v-if="todoList.items.length" :items="todoList.items" :agent="todoList.agent" compact />
 
         <div v-if="toolStatuses.length" class="space-y-1">
@@ -296,19 +293,15 @@ async function polish() {
           @apply="applyProposals"
           @discard="elementProposals = []"
         />
-
-        <p v-if="!messages.length && !streaming && !todoList.items.length && !elementProposals.length" class="rounded-ios bg-surface-1 px-4 py-3 text-caption leading-relaxed text-text-secondary shadow-ios-pill">
-          {{ tr('Ask about the chapter, or run one of the actions below.') }}
-        </p>
       </div>
 
-      <div class="shrink-0 px-4 pb-3">
-        <div class="composer flex items-end gap-2 px-3 py-2">
+      <div class="shrink-0 px-3 pb-3">
+        <div class="composer flex items-center gap-2 px-3 py-2">
           <textarea
             ref="input"
             v-model="draft"
             rows="1"
-            class="max-h-32 min-h-6 flex-1 resize-none bg-transparent text-caption leading-6 text-text-primary outline-none placeholder:text-text-muted"
+            class="max-h-[72px] min-h-6 flex-1 resize-none bg-transparent text-caption leading-6 text-text-primary outline-none placeholder:text-text-muted [field-sizing:content]"
             :placeholder="tr('Ask, or say what to change')"
             @keydown.enter.exact.prevent="send"
           />

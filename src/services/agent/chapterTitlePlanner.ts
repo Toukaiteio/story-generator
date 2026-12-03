@@ -1,6 +1,7 @@
 import { BaseAgent } from './base'
 import type { AgentType } from '@/types/agent'
 import type { ToolDefinition, ToolCall, ToolResult } from '@/services/provider/tools'
+import { isPlaceholderText } from './validation'
 
 export class ChapterTitlePlannerExpert extends BaseAgent {
   type: AgentType = 'chapterTitlePlanner' as AgentType
@@ -49,13 +50,6 @@ export class ChapterTitlePlannerExpert extends BaseAgent {
     ]
   }
 
-  private isPlaceholderText(value: unknown) {
-    const text = String(value ?? '').trim()
-    if (!text) return true
-    if (/^(unknown|untitled|n\/a|null|none|\?)$/i.test(text)) return true
-    return /chapter\s*#?\s*\?|name\s*:\s*unknown/i.test(text)
-  }
-
   protected async handleToolCall(toolCall: ToolCall, context: Record<string, any>): Promise<ToolResult> {
     if (toolCall.name === 'create_next_chapter_title') {
       const { title, objective } = toolCall.arguments
@@ -65,10 +59,10 @@ export class ChapterTitlePlannerExpert extends BaseAgent {
       if (!Number.isInteger(chapterNumber) || chapterNumber < 1) {
         issues.push('nextChapterNumber runtime context is missing or invalid')
       }
-      if (this.isPlaceholderText(title)) {
+      if (isPlaceholderText(title)) {
         issues.push('title must be a real chapter title, not a placeholder')
       }
-      if (this.isPlaceholderText(objective)) {
+      if (isPlaceholderText(objective)) {
         issues.push('objective must be a concrete chapter objective, not a placeholder')
       }
 
@@ -113,10 +107,10 @@ export class ChapterTitlePlannerExpert extends BaseAgent {
       const issues: string[] = []
       for (let index = 0; index < chapters.length; index++) {
         const chapter = chapters[index]
-        if (this.isPlaceholderText(chapter?.title)) {
+        if (isPlaceholderText(chapter?.title)) {
           issues.push(`chapters[${index}].title must be a real chapter title, not a placeholder`)
         }
-        if (this.isPlaceholderText(chapter?.objective)) {
+        if (isPlaceholderText(chapter?.objective)) {
           issues.push(`chapters[${index}].objective must be a concrete chapter objective, not a placeholder`)
         }
       }

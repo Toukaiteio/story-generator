@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { AlertTriangle, BookOpen, Check, ChevronDown, ChevronRight, CircleDashed, Copy, FileText, ListChecks, Search, Wrench, X } from 'lucide-vue-next'
+import { AlertTriangle, BookOpen, Check, ChevronDown, ChevronRight, CircleDashed, Copy, FileText, ListChecks, MessageSquare, Search, Wrench, X } from 'lucide-vue-next'
 import { translatePhrase } from '@/i18n'
 
 export interface ToolCallStatusItem {
   id: string
   name: string
-  status: 'pending' | 'running' | 'success' | 'warning' | 'error'
+  status: 'pending' | 'running' | 'success' | 'warning' | 'error' | 'cancelled'
   title?: string
   description?: string
   detail?: string
@@ -200,6 +200,78 @@ const toolMeta = computed(() => {
       description: 'Loading character profile and links',
       icon: FileText,
       tone: 'accent',
+    },
+    ask_user: {
+      label: 'Ask the user',
+      description: 'Waiting for your answer',
+      icon: MessageSquare,
+      tone: 'warning',
+    },
+    read_story_bible: {
+      label: 'Read story bible',
+      description: 'Inspecting the story bible',
+      icon: BookOpen,
+      tone: 'accent',
+    },
+    read_chapters: {
+      label: 'Read chapters',
+      description: 'Listing chapters',
+      icon: ListChecks,
+      tone: 'accent',
+    },
+    read_chapter_content: {
+      label: 'Read chapter',
+      description: 'Reading chapter prose',
+      icon: FileText,
+      tone: 'accent',
+    },
+    read_elements: {
+      label: 'Read elements',
+      description: 'Loading tracked elements',
+      icon: Search,
+      tone: 'accent',
+    },
+    write_chapter_draft: {
+      label: 'Write chapter draft',
+      description: 'Generating one chapter for review',
+      icon: FileText,
+      tone: 'accent',
+    },
+    propose_story_outline: {
+      label: 'Propose outline',
+      description: 'Preparing a master outline change',
+      icon: BookOpen,
+      tone: 'warning',
+    },
+    propose_story_bible: {
+      label: 'Propose story bible change',
+      description: 'Updating story-level fields',
+      icon: BookOpen,
+      tone: 'warning',
+    },
+    propose_chapter: {
+      label: 'Propose chapter',
+      description: 'Adding a new chapter',
+      icon: FileText,
+      tone: 'warning',
+    },
+    propose_chapter_plan: {
+      label: 'Propose chapter plan',
+      description: 'Planning one chapter',
+      icon: BookOpen,
+      tone: 'warning',
+    },
+    propose_element: {
+      label: 'Propose element',
+      description: 'Tracking a new story element',
+      icon: ListChecks,
+      tone: 'warning',
+    },
+    propose_character: {
+      label: 'Propose character',
+      description: 'Adding a character profile',
+      icon: FileText,
+      tone: 'warning',
     },
   }
 

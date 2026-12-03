@@ -37,6 +37,19 @@ function readToolArgumentFragment(source: any): unknown {
   return fallback
 }
 
+export function readReasoningText(source: any): string {
+  if (!source || typeof source !== 'object') return ''
+  if (typeof source.reasoning_content === 'string' && source.reasoning_content) return source.reasoning_content
+  if (typeof source.reasoning === 'string' && source.reasoning) return source.reasoning
+  if (typeof source.thinking === 'string' && source.thinking) return source.thinking
+  if (Array.isArray(source.reasoning_details)) {
+    return source.reasoning_details
+      .map((item: any) => typeof item?.text === 'string' ? item.text : typeof item?.summary === 'string' ? item.summary : '')
+      .join('')
+  }
+  return ''
+}
+
 export class OpenAIAdapter implements ProviderAdapter {
   private normalizeMessages(messages: ChatMessage[]): Array<Record<string, unknown>> {
     const normalized: Array<Record<string, unknown>> = []
@@ -246,7 +259,8 @@ export class OpenAIAdapter implements ProviderAdapter {
               callbacks.onToken(content)
             }
 
-            const reasoningDelta = json.choices?.[0]?.delta?.reasoning_content
+            const reasoningDelta = readReasoningText(json.choices?.[0]?.delta)
+              || (reasoningContent ? '' : readReasoningText(json.choices?.[0]?.message))
             if (reasoningDelta) {
               reasoningContent += reasoningDelta
               callbacks.onReasoningToken?.(reasoningDelta)
@@ -384,9 +398,11 @@ export class OpenAIAdapter implements ProviderAdapter {
           callbacks.onToken(delta.content)
         }
 
-        if (delta?.reasoning_content) {
-          reasoningContent += delta.reasoning_content
-          callbacks.onReasoningToken?.(delta.reasoning_content)
+        const reasoningDelta = readReasoningText(delta)
+          || (reasoningContent ? '' : readReasoningText(choice?.message))
+        if (reasoningDelta) {
+          reasoningContent += reasoningDelta
+          callbacks.onReasoningToken?.(reasoningDelta)
         }
 
         if (Array.isArray(delta?.tool_calls)) {
@@ -426,7 +442,6 @@ export class OpenAIAdapter implements ProviderAdapter {
       buffer += decoder.decode()
       for (const line of buffer.split('\n')) processLine(line)
 
-      // Parse accumulated arguments
       const finalToolCalls: ToolCall[] = []
       for (const [, atc] of accumulatedToolCalls) {
         if (atc.id && atc.name) {

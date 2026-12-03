@@ -1,12 +1,15 @@
 export {
   loadVibeConversation,
   saveVibeConversation,
+  deleteVibeConversation,
   listVibeConversationHistory,
   createVibeConversationHistoryEntry,
   ensureVibeConversationHistory,
   updateVibeConversationHistoryEntry,
   removeVibeConversationHistoryEntry,
+  GLOBAL_CHAT_PROJECT_ID,
   type StoredVibeChatMessage,
   type StoredVibeChatMessageBlock,
+  type StoredAgentProposal,
   type VibeConversationHistoryEntry,
 } from '@/services/vibeChatStorage'

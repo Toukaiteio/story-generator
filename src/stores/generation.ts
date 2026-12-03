@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { StoryPipeline } from '@/services/pipeline'
+import { generateChapterDraft } from '@/services/pipeline/chapter'
 import { prepareRuntime, getLinkedKnowledgeBases } from '@/services/pipeline/runtime'
 import { buildPreviousSummary, buildCharacterContextForTask } from '@/services/pipeline/context'
 import { useProjectStore } from '@/stores/project'
@@ -209,7 +210,7 @@ export const useGenerationStore = defineStore('generation', () => {
     }
   }
 
-  async function polishChapter(projectId: string, chapterId?: string, proofreadingIssues?: any[]) {
+  async function polishChapter(projectId: string, chapterId?: string, proofreadingIssues?: any[], instruction?: string) {
     resetRunState()
     const project = validateProject(projectId)
     const targetChapterIndex = (chapterId ? resolveChapterIndexById(project, chapterId) : resolveChapterIndex(project, 'polishing')) ?? -1
@@ -234,7 +235,8 @@ export const useGenerationStore = defineStore('generation', () => {
             chapter.id === targetChapter.id ? intermediateChapter : chapter
           )
           await applyProjectUpdate(projectId, { chapters, generationStage: 'polishing' })
-        }
+        },
+        instruction,
       )
       const latestProject = validateProject(projectId)
       const chapters = latestProject.chapters.map((chapter) => chapter.id === targetChapter.id ? generated : chapter)
@@ -257,10 +259,56 @@ export const useGenerationStore = defineStore('generation', () => {
   }
 
   /**
+   * Writes one chapter's prose from its plan, persisting intermediate tool
+   * rounds so a long run is visible as it happens. Used by the workflow canvas;
+   * the full-book pipeline keeps its own loop.
+   */
+  async function writeChapterDraft(projectId: string, chapterId: string, instruction?: string): Promise<void> {
+    resetRunState()
+    const project = validateProject(projectId)
+    const chapterIndex = resolveChapterIndexById(project, chapterId)
+    if (chapterIndex < 0) {
+      finishRun()
+      throw new Error('Chapter not found')
+    }
+    const chapter = project.chapters[chapterIndex]
+    currentStage.value = 'writing'
+    currentChapterIndex.value = chapterIndex
+    progressMessage.value = `Writing chapter ${chapter.index + 1}...`
+    try {
+      const generated = await generateChapterDraft(
+        project,
+        chapterIndex,
+        appendStreamToken,
+        async (intermediate) => {
+          const latest = validateProject(projectId)
+          const chapters = latest.chapters.map(item =>
+            item.id === chapter.id ? { ...item, ...intermediate } : item
+          )
+          await applyProjectUpdate(projectId, { chapters })
+        },
+        instruction,
+      )
+      const latest = validateProject(projectId)
+      const chapters = latest.chapters.map(item =>
+        item.id === chapter.id ? { ...item, ...generated } : item
+      )
+      await applyProjectUpdate(projectId, { chapters, generationStage: 'writing' })
+      markCompleted('writing')
+    } catch (error: any) {
+      console.error('Chapter writing failed:', error)
+      addError('writing', error?.message || 'Chapter writing failed')
+      throw error
+    } finally {
+      finishRun()
+    }
+  }
+
+  /**
    * Runs polishing on a snapshot and returns the text without persisting it.
    * The diff confirmation panel decides what, if anything, reaches the chapter.
    */
-  async function polishChapterPreview(projectId: string, chapterId: string, proofreadingIssues?: ChapterAuditIssue[]): Promise<string> {
+  async function polishChapterPreview(projectId: string, chapterId: string, proofreadingIssues?: ChapterAuditIssue[], instruction?: string): Promise<string> {
     resetRunState()
     const project = validateProject(projectId)
     const targetChapterIndex = resolveChapterIndexById(project, chapterId)
@@ -278,6 +326,8 @@ export const useGenerationStore = defineStore('generation', () => {
         targetChapterIndex,
         appendStreamToken,
         proofreadingIssues ?? targetChapter.proofreadingIssues,
+        undefined,
+        instruction,
       )
       return generated.content
     } catch (error: any) {
@@ -456,6 +506,7 @@ export const useGenerationStore = defineStore('generation', () => {
     proofreadChapter,
     polishChapter,
     polishChapterPreview,
+    writeChapterDraft,
     cancelGeneration,
     clearErrors,
     beginManualTask,

@@ -42,7 +42,6 @@ export class CharacterExpert extends BaseAgent {
 
   protected async handleToolCall(toolCall: ToolCall, context: Record<string, any>): Promise<ToolResult> {
     if (toolCall.name === 'create_character') {
-      // Store the character in context for tracking
       if (!context._createdCharacters) {
         context._createdCharacters = []
       }
@@ -85,9 +84,7 @@ export class CharacterExpert extends BaseAgent {
           }),
         }
       }
-      // Mark characters as finalized
       context._charactersFinalized = true
-      // Ensure _charactersData is set
       context._charactersData = context._createdCharacters || []
       return {
         tool_call_id: toolCall.id,

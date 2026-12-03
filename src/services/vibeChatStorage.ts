@@ -6,6 +6,23 @@ export interface StoredVibeChatMessageBlock {
   type: 'reasoning' | 'tool' | 'content'
   text: string
   toolId: string
+  name?: string
+  status?: ToolCallStatusItem['status']
+  detail?: string
+  startedAt?: number
+  endedAt?: number
+}
+
+export interface StoredAgentProposal {
+  id: string
+  kind: string
+  label: string
+  detail: string
+  before: string
+  status: 'pending' | 'accepted' | 'declined' | 'failed'
+  at: string
+  error?: string
+  payload: unknown
 }
 
 export interface StoredVibeChatMessage {
@@ -15,6 +32,7 @@ export interface StoredVibeChatMessage {
   reasoning?: string
   toolStatuses?: ToolCallStatusItem[]
   workBlocks?: StoredVibeChatMessageBlock[]
+  proposals?: StoredAgentProposal[]
   workspaceSnapshot?: unknown
   timestamp: string
   generationDurationMs?: number
@@ -53,6 +71,9 @@ interface StoredVibeConversationHistoryIndex {
 const STORAGE_PREFIX = 'story-generator.vibe-chat.'
 const HISTORY_SUFFIX = '__history__.index'
 const SESSION_PREFIX = '__session__'
+
+/** Conversations that are not attached to a project live in the app data dir. */
+export const GLOBAL_CHAT_PROJECT_ID = '__global__'
 
 function localStorageKey(projectId: string, key: string) {
   return `${STORAGE_PREFIX}${projectId}.${key}`
@@ -97,8 +118,19 @@ function normalizeMessage(message: StoredVibeChatMessage): StoredVibeChatMessage
           type: item?.type === 'reasoning' || item?.type === 'tool' || item?.type === 'content' ? item.type : 'reasoning',
           text: String(item?.text ?? ''),
           toolId: String(item?.toolId ?? ''),
+          ...(typeof item?.name === 'string' ? { name: item.name } : {}),
+          ...(item?.status === 'pending' || item?.status === 'running' || item?.status === 'success'
+            || item?.status === 'warning' || item?.status === 'error' || item?.status === 'cancelled'
+            ? { status: item.status }
+            : {}),
+          ...(typeof item?.detail === 'string' ? { detail: item.detail } : {}),
+          ...(Number.isFinite(Number(item?.startedAt)) ? { startedAt: Number(item.startedAt) } : {}),
+          ...(Number.isFinite(Number(item?.endedAt)) ? { endedAt: Number(item.endedAt) } : {}),
         }))
         .filter(item => item.id)
+      : undefined,
+    proposals: Array.isArray(message.proposals)
+      ? message.proposals.map(normalizeProposal).filter((item): item is StoredAgentProposal => Boolean(item))
       : undefined,
     workspaceSnapshot: message.workspaceSnapshot === undefined ? undefined : toJsonSafe(message.workspaceSnapshot),
     timestamp: typeof message.timestamp === 'string' ? message.timestamp : new Date().toISOString(),
@@ -106,11 +138,29 @@ function normalizeMessage(message: StoredVibeChatMessage): StoredVibeChatMessage
   }
 }
 
+function normalizeProposal(item: any): StoredAgentProposal | null {
+  if (!item || typeof item !== 'object' || !item.id || !item.payload) return null
+  const status = item.status === 'accepted' || item.status === 'declined' || item.status === 'failed'
+    ? item.status
+    : 'pending'
+  return {
+    id: String(item.id),
+    kind: typeof item.kind === 'string' ? item.kind : '',
+    label: typeof item.label === 'string' ? item.label : '',
+    detail: typeof item.detail === 'string' ? item.detail : '',
+    before: typeof item.before === 'string' ? item.before : '',
+    status,
+    at: typeof item.at === 'string' ? item.at : new Date().toISOString(),
+    ...(typeof item.error === 'string' && item.error ? { error: item.error } : {}),
+    payload: toJsonSafe(item.payload),
+  }
+}
+
 function normalizeToolStatus(item: ToolCallStatusItem): ToolCallStatusItem {
   return {
     id: String(item.id || ''),
     name: String(item.name || ''),
-    status: item.status === 'pending' || item.status === 'running' || item.status === 'success' || item.status === 'warning' || item.status === 'error'
+    status: item.status === 'pending' || item.status === 'running' || item.status === 'success' || item.status === 'warning' || item.status === 'error' || item.status === 'cancelled'
       ? item.status
       : 'success',
     title: typeof item.title === 'string' ? item.title : undefined,
@@ -214,6 +264,29 @@ export async function saveVibeConversation(
 
   try {
     localStorage.setItem(localStorageKey(projectId, key), JSON.stringify(safePayload))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function deleteVibeConversation(
+  projectId: string,
+  directoryPath: string | undefined,
+  key: string
+) {
+  if (!projectId || !key) return false
+
+  if (window.electronAPI?.vibeChat?.delete) {
+    try {
+      return await window.electronAPI.vibeChat.delete(projectId, directoryPath, key)
+    } catch {
+      return false
+    }
+  }
+
+  try {
+    localStorage.removeItem(localStorageKey(projectId, key))
     return true
   } catch {
     return false
@@ -369,14 +442,6 @@ export async function removeVibeConversationHistoryEntry(
 
   index.entries = index.entries.filter(item => item.id !== conversationId)
   await saveHistoryIndex(projectId, directoryPath, scopeKey, index)
-  if (window.electronAPI?.vibeChat?.save) {
-    await saveVibeConversation(projectId, directoryPath, target.storageKey, [], {})
-  } else {
-    try {
-      localStorage.removeItem(localStorageKey(projectId, target.storageKey))
-    } catch {
-      // ignore
-    }
-  }
+  await deleteVibeConversation(projectId, directoryPath, target.storageKey)
   return true
 }

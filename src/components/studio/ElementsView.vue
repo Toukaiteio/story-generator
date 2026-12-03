@@ -8,9 +8,11 @@ import BaseDropdown from '@/components/ui/BaseDropdown.vue'
 import type { DropdownItem } from '@/components/ui/dropdown'
 import AliasInput from './AliasInput.vue'
 import ElementDetail from './ElementDetail.vue'
+import ElementProposalList from './ElementProposalList.vue'
 import CharacterDetail from '@/components/character/CharacterDetail.vue'
 import ElementConflictReview from './ElementConflictReview.vue'
 import StudioViewHeader from './StudioViewHeader.vue'
+import { useConceptStore } from '@/stores/concepts'
 import {
   useStoryProject,
   useStudioActions,
@@ -25,7 +27,7 @@ import {
 import { useToast } from '@/composables/useToast'
 import { translatePhrase, formatChapterLabel } from '@/i18n'
 import { normalizeElementAliases } from '@/app'
-import type { StoryElement } from '@/types/element'
+import type { ElementStateProposal, StoryElement } from '@/types/element'
 import type { StudioView } from './StudioViewHeader.vue'
 
 const props = defineProps<{ activeElementId: string | null; inert?: boolean }>()
@@ -135,6 +137,23 @@ const conflicts = computed(() =>
   detectElementConflicts(elements.value)
     .filter(conflict => !dismissedConflictIds.value.includes(conflict.id)),
 )
+
+const conceptStore = useConceptStore()
+const applyingConcepts = ref(false)
+
+async function acceptConcepts(selected: ElementStateProposal[]) {
+  if (!project.value || !selected.length || applyingConcepts.value) return
+  applyingConcepts.value = true
+  try {
+    await actions.applyElementProposals(selected)
+    conceptStore.removeProposals(selected)
+    toast.success(`Added ${selected.length} concepts`)
+  } catch (error: any) {
+    toast.error(error?.message || 'Failed to add concepts')
+  } finally {
+    applyingConcepts.value = false
+  }
+}
 
 const conflictReviewOpen = ref(false)
 const dismissedConflictIds = ref<string[]>([])
@@ -282,6 +301,16 @@ const headerActions = computed<DropdownItem[]>(() => [
           @accept="keepLatest"
           @open-chapter="index => chapters[index] && openChapter(chapters[index].id)"
           @discard="conflictReviewOpen = false"
+        />
+      </div>
+
+      <div v-if="conceptStore.proposals.length" class="mx-4 mt-3">
+        <ElementProposalList
+          :proposals="conceptStore.proposals"
+          :title="tr('Concept candidates')"
+          :busy="applyingConcepts"
+          @apply="acceptConcepts"
+          @discard="conceptStore.dismissAll()"
         />
       </div>
 

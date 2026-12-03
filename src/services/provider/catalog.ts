@@ -1,4 +1,4 @@
-import type { ModelConfig, ProviderModelRef, ProviderType, ReasoningConfig, ReasoningEffort } from '@/types/provider'
+import type { ModelConfig, ModelInputType, ProviderModelRef, ProviderType, ReasoningConfig, ReasoningEffort } from '@/types/provider'
 
 export const defaultProviderNames: Record<ProviderType, string> = {
   openai: 'OpenAI',
@@ -14,28 +14,51 @@ export const defaultBaseUrls: Record<ProviderType, string> = {
   google: 'https://generativelanguage.googleapis.com',
 }
 
+function builtinModel(
+  id: string,
+  name: string,
+  tier: ModelConfig['tier'],
+  maxTokens: number,
+  overrides: Partial<ModelConfig> = {},
+): ModelConfig {
+  return {
+    id,
+    name,
+    tier,
+    maxTokens,
+    maxTokensSource: 'fallback',
+    inputTypes: ['text'],
+    inputTypesSource: 'fallback',
+    supportsStreaming: true,
+    supportsEmbeddings: false,
+    source: 'builtin',
+    reasoning: defaultReasoningConfig(),
+    ...overrides,
+  }
+}
+
 export const builtinModels: Record<ProviderType, ModelConfig[]> = {
   openai: [
-    { id: 'gpt-4o', name: 'GPT-4o', tier: 'expert', maxTokens: 16384, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'gpt-4o-mini', name: 'GPT-4o Mini', tier: 'standard', maxTokens: 16384, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'text-embedding-3-small', name: 'Text Embedding 3 Small', tier: 'standard', maxTokens: 8192, supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'text-embedding-3-large', name: 'Text Embedding 3 Large', tier: 'expert', maxTokens: 8192, supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072, source: 'builtin', reasoning: defaultReasoningConfig() },
+    builtinModel('gpt-4o', 'GPT-4o', 'expert', 16384, { inputTypes: ['text', 'image'] }),
+    builtinModel('gpt-4o-mini', 'GPT-4o Mini', 'standard', 16384, { inputTypes: ['text', 'image'] }),
+    builtinModel('text-embedding-3-small', 'Text Embedding 3 Small', 'standard', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536 }),
+    builtinModel('text-embedding-3-large', 'Text Embedding 3 Large', 'expert', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072 }),
   ],
   'openai-responses': [
-    { id: 'gpt-4o', name: 'GPT-4o', tier: 'expert', maxTokens: 16384, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'gpt-4o-mini', name: 'GPT-4o Mini', tier: 'standard', maxTokens: 16384, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'text-embedding-3-small', name: 'Text Embedding 3 Small', tier: 'standard', maxTokens: 8192, supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'text-embedding-3-large', name: 'Text Embedding 3 Large', tier: 'expert', maxTokens: 8192, supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072, source: 'builtin', reasoning: defaultReasoningConfig() },
+    builtinModel('gpt-4o', 'GPT-4o', 'expert', 16384, { inputTypes: ['text', 'image'] }),
+    builtinModel('gpt-4o-mini', 'GPT-4o Mini', 'standard', 16384, { inputTypes: ['text', 'image'] }),
+    builtinModel('text-embedding-3-small', 'Text Embedding 3 Small', 'standard', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536 }),
+    builtinModel('text-embedding-3-large', 'Text Embedding 3 Large', 'expert', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072 }),
   ],
   anthropic: [
-    { id: 'claude-sonnet-4-20250514', name: 'Claude Sonnet 4', tier: 'expert', maxTokens: 8192, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'claude-haiku-4-20250414', name: 'Claude Haiku 4', tier: 'standard', maxTokens: 8192, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
+    builtinModel('claude-sonnet-4-20250514', 'Claude Sonnet 4', 'expert', 8192, { inputTypes: ['text', 'image'] }),
+    builtinModel('claude-haiku-4-20250414', 'Claude Haiku 4', 'standard', 8192, { inputTypes: ['text', 'image'] }),
   ],
   google: [
-    { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', tier: 'expert', maxTokens: 65536, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', tier: 'standard', maxTokens: 65536, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash', tier: 'standard', maxTokens: 8192, supportsStreaming: true, supportsEmbeddings: false, source: 'builtin', reasoning: defaultReasoningConfig() },
-    { id: 'text-embedding-004', name: 'Text Embedding 004', tier: 'standard', maxTokens: 2048, supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 768, source: 'builtin', reasoning: defaultReasoningConfig() },
+    builtinModel('gemini-2.5-pro', 'Gemini 2.5 Pro', 'expert', 65536, { inputTypes: ['text', 'image'] }),
+    builtinModel('gemini-2.5-flash', 'Gemini 2.5 Flash', 'standard', 65536, { inputTypes: ['text', 'image'] }),
+    builtinModel('gemini-2.0-flash', 'Gemini 2.0 Flash', 'standard', 8192, { inputTypes: ['text', 'image'] }),
+    builtinModel('text-embedding-004', 'Text Embedding 004', 'standard', 2048, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 768 }),
   ],
 }
 
@@ -150,7 +173,7 @@ function inferMaxTokens(providerType: ProviderType, modelId: string): number {
   if (providerType === 'openai' || providerType === 'openai-responses') {
     if (id.includes('mini') || id.includes('nano')) return 16384
     if (id.includes('gpt-5') || id.includes('4.1')) return 32768
-    return 16384
+    return 65536
   }
 
   if (providerType === 'google') {
@@ -234,21 +257,48 @@ function inferContextTokens(providerType: ProviderType, modelId: string): { toke
     if (id.includes('gemini')) return { tokens: 1048576, source: 'fallback' }
   }
 
-  return { tokens: null, source: null }
+  return { tokens: 131072, source: 'fallback' }
 }
 
 export function defaultReasoningConfig(): ReasoningConfig {
+  // Models are treated as reasoning-capable unless reasoning is turned off explicitly.
   return {
-    enabled: false,
+    enabled: true,
     effort: 'medium',
   }
 }
 
+export const MODEL_INPUT_TYPES: ModelInputType[] = ['text', 'image', 'audio', 'video', 'file']
+
+export function normalizeInputTypes(value: unknown): ModelInputType[] {
+  const raw = Array.isArray(value)
+    ? value
+    : typeof value === 'string'
+      ? value.split(/[\s,]+/)
+      : []
+  const result: ModelInputType[] = []
+  for (const item of raw) {
+    const key = String(item).trim().toLowerCase() as ModelInputType
+    if (MODEL_INPUT_TYPES.includes(key) && !result.includes(key)) result.push(key)
+  }
+  return result.length ? result : ['text']
+}
+
 export function normalizeReasoningConfig(reasoning?: Partial<ReasoningConfig> | null): ReasoningConfig {
-  const effortSet: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high', 'max']
+  const effortSet: ReasoningEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  // Records saved while the factory default was "reasoning off" carry exactly
+  // { enabled: false, effort: 'medium' }; treat that shape as unset so those
+  // models pick up the new reasoning-on default. Deliberate opt-outs use a
+  // different effort level and are preserved.
+  const isLegacyOffDefault = reasoning?.enabled === false
+    && (reasoning?.effort === undefined || reasoning?.effort === 'medium')
+  const rawEffort = reasoning?.effort as ReasoningEffort | undefined
+  const effort = rawEffort === 'minimal'
+    ? 'low'
+    : effortSet.includes(rawEffort as ReasoningEffort) ? (rawEffort as ReasoningEffort) : 'medium'
   return {
-    enabled: reasoning?.enabled ?? false,
-    effort: effortSet.includes(reasoning?.effort as ReasoningEffort) ? (reasoning?.effort as ReasoningEffort) : 'medium',
+    enabled: isLegacyOffDefault ? true : reasoning?.enabled ?? true,
+    effort,
   }
 }
 
@@ -258,17 +308,25 @@ export function inferModelConfig(
   displayName?: string | null,
   source: ModelConfig['source'] = 'remote',
   apiContextTokens?: number | null,
-  apiEmbeddingDimensions?: number | null
+  apiEmbeddingDimensions?: number | null,
+  apiMaxOutputTokens?: number | null,
+  apiInputTypes?: unknown
 ): ModelConfig {
   const name = normalizeDisplayName(modelId, displayName)
   const fallback = inferContextTokens(providerType, modelId)
+  const maxOutput = Number(apiMaxOutputTokens)
+  const hasApiMaxOutput = Number.isFinite(maxOutput) && maxOutput > 0
+  const hasApiInputTypes = apiInputTypes != null
   return {
     id: modelId,
     name,
     tier: inferTier(providerType, modelId),
-    maxTokens: inferMaxTokens(providerType, modelId),
+    maxTokens: hasApiMaxOutput ? Math.trunc(maxOutput) : inferMaxTokens(providerType, modelId),
+    maxTokensSource: hasApiMaxOutput ? 'api' : 'fallback',
     contextTokens: apiContextTokens ?? fallback.tokens ?? null,
     contextTokensSource: apiContextTokens ? 'api' : fallback.source ?? null,
+    inputTypes: hasApiInputTypes ? normalizeInputTypes(apiInputTypes) : ['text'],
+    inputTypesSource: hasApiInputTypes ? 'api' : 'fallback',
     supportsStreaming: inferSupportsStreaming(providerType, modelId),
     supportsEmbeddings: inferSupportsEmbeddings(providerType, modelId),
     embeddingDimensions: inferEmbeddingDimensions(modelId, apiEmbeddingDimensions),
@@ -303,12 +361,38 @@ export function normalizeFetchedModels(providerType: ProviderType, payload: any)
         ? model.display_name || model.displayName || model.name
         : undefined
       const apiContextTokens = typeof model === 'object'
-        ? model.context_window ?? model.contextWindow ?? model.context_length ?? null
+        ? model.context_window ?? model.contextWindow ?? model.context_length ?? model.max_model_len ?? model.max_context_length ?? null
         : null
       const apiEmbeddingDimensions = typeof model === 'object'
         ? (model.dimension ?? model.dimensions ?? model.embedding_dimensions ?? null)
         : null
-      return inferModelConfig(providerType, id, displayName, 'remote', apiContextTokens, apiEmbeddingDimensions)
+      const apiMaxOutputTokens = typeof model === 'object'
+        ? (model.max_output_tokens
+          ?? model.maxOutputTokens
+          ?? model.max_completion_tokens
+          ?? model.max_tokens
+          ?? model.top_provider?.max_completion_tokens
+          ?? model.limits?.output_tokens
+          ?? null)
+        : null
+      const apiInputTypes = typeof model === 'object'
+        ? (model.input_modalities
+          ?? model.inputModalities
+          ?? model.architecture?.input_modalities
+          ?? model.modalities?.input
+          ?? model.supported_input_types
+          ?? null)
+        : null
+      return inferModelConfig(
+        providerType,
+        id,
+        displayName,
+        'remote',
+        apiContextTokens,
+        apiEmbeddingDimensions,
+        apiMaxOutputTokens,
+        apiInputTypes,
+      )
     })
     .filter(Boolean) as ModelConfig[]
 }

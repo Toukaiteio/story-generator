@@ -27,7 +27,7 @@ export interface PiToolStatus {
   callId: string
   name: string
   args?: Record<string, any>
-  status: 'running' | 'success' | 'error'
+  status: 'running' | 'success' | 'error' | 'cancelled'
   detail?: string
   result?: ToolResult
 }
@@ -81,468 +81,22 @@ const EMPTY_USAGE = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 }
 
-function textFromContent(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content.map((block: any) => {
-    if (block?.type === 'text') return String(block.text ?? '')
-    if (block?.type === 'thinking') return String(block.thinking ?? '')
-    if (block?.type === 'image') return '[Image attachment]'
-    return ''
-  }).filter(Boolean).join('')
-}
-
-function parseToolArguments(raw: string | null | undefined): Record<string, any> {
-  if (!raw) return {}
-  try {
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function chatMessagesToPi(messages: ChatMessage[]): { systemPrompt: string; messages: PiMessage[] } {
-  const systemMessages = messages.filter(message => message.role === 'system')
-  const systemPrompt = systemMessages.map(message => message.content ?? '').filter(Boolean).join('\n\n')
-  const toolNames = new Map<string, string>()
-  let timestamp = Date.now() - messages.length
-
-  const converted: PiMessage[] = []
-  for (const message of messages) {
-    const messageTimestamp = timestamp++
-    if (message.role === 'system') continue
-
-    if (message.role === 'user') {
-      converted.push({
-        role: 'user',
-        content: message.content ?? '',
-        timestamp: messageTimestamp,
-      })
-      continue
-    }
-
-    if (message.role === 'assistant') {
-      const content: any[] = []
-      if (message.reasoning_content?.trim()) {
-        content.push({ type: 'thinking', thinking: message.reasoning_content })
-      }
-      if (message.content?.trim()) {
-        content.push({ type: 'text', text: message.content })
-      }
-      for (const toolCall of message.tool_calls ?? []) {
-        const id = toolCall.id || `tool-call-${messageTimestamp}-${content.length}`
-        const name = toolCall.function?.name || 'unknown'
-        toolNames.set(id, name)
-        content.push({
-          type: 'toolCall',
-          id,
-          name,
-          arguments: parseToolArguments(toolCall.function?.arguments),
-        })
-      }
-      converted.push({
-        role: 'assistant',
-        content,
-        api: 'openai-completions',
-        provider: 'story-generator',
-        model: 'transcript',
-        usage: EMPTY_USAGE,
-        stopReason: message.tool_calls?.length ? 'toolUse' : 'stop',
-        timestamp: messageTimestamp,
-      })
-      continue
-    }
-
-    converted.push({
-      role: 'toolResult',
-      toolCallId: message.tool_call_id || `tool-call-${messageTimestamp}`,
-      toolName: toolNames.get(message.tool_call_id || '') || 'unknown',
-      content: [{ type: 'text', text: message.content ?? '' }],
-      isError: false,
-      timestamp: messageTimestamp,
-    })
-  }
-
-  return { systemPrompt, messages: converted }
-}
-
-function piMessagesToChat(messages: PiMessage[], systemPrompt: string): ChatMessage[] {
-  const result: ChatMessage[] = []
-  if (systemPrompt.trim()) result.push({ role: 'system', content: systemPrompt })
-
-  for (const message of messages) {
-    if (message.role === 'user') {
-      result.push({ role: 'user', content: textFromContent(message.content) })
-      continue
-    }
-    if (message.role === 'assistant') {
-      const text = message.content
-        .filter((block: any) => block.type === 'text')
-        .map((block: any) => String(block.text ?? ''))
-        .join('')
-      const reasoning = message.content
-        .filter((block: any) => block.type === 'thinking')
-        .map((block: any) => String(block.thinking ?? ''))
-        .join('')
-      const toolCalls = message.content
-        .filter((block): block is PiToolCall => block.type === 'toolCall')
-        .map(toolCall => ({
-          id: toolCall.id,
-          type: 'function' as const,
-          function: {
-            name: toolCall.name,
-            arguments: JSON.stringify(toolCall.arguments ?? {}),
-          },
-        }))
-      result.push({
-        role: 'assistant',
-        content: text || null,
-        reasoning_content: reasoning || null,
-        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
-      })
-      continue
-    }
-    result.push({
-      role: 'tool',
-      tool_call_id: message.toolCallId,
-      content: textFromContent(message.content),
-    })
-  }
-  return result
-}
-
-function providerApi(type: string): string {
-  if (type === 'anthropic') return 'anthropic-messages'
-  if (type === 'google') return 'google-generative-ai'
-  if (type === 'openai-responses') return 'openai-responses'
-  return 'openai-completions'
-}
-
-function thinkingLevel(model: { reasoning?: { enabled?: boolean; effort?: string } }): 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' {
-  if (!model.reasoning?.enabled) return 'off'
-  if (model.reasoning.effort === 'max') return 'xhigh'
-  if (model.reasoning.effort === 'minimal') return 'minimal'
-  if (model.reasoning.effort === 'low') return 'low'
-  if (model.reasoning.effort === 'medium') return 'medium'
-  return 'high'
-}
-
-function createPiModel(modelRef: ProviderModelRef, maxTokens: number): Model<any> {
-  const match = providerManager.getModelConfigForRef(modelRef)
-  if (!match) {
-    throw new Error(`No active provider found for model: ${modelRef.providerId}/${modelRef.modelId}`)
-  }
-
-  return {
-    id: match.model.id,
-    name: match.model.name,
-    api: providerApi(match.provider.type),
-    provider: match.provider.id,
-    baseUrl: match.provider.baseUrl,
-    reasoning: match.model.reasoning.enabled,
-    input: ['text'],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: match.model.contextTokens && match.model.contextTokens > 0 ? match.model.contextTokens : 128_000,
-    maxTokens: maxTokens || match.model.maxTokens,
-  } as Model<any>
-}
-
-function makeAssistantMessage(model: Model<any>, content: any[], stopReason: AssistantMessage['stopReason'], errorMessage?: string): AssistantMessage {
-  return {
-    role: 'assistant',
-    content,
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    usage: EMPTY_USAGE,
-    stopReason,
-    ...(errorMessage ? { errorMessage } : {}),
-    timestamp: Date.now(),
-  }
-}
-
-function getFinalToolNames(options: PiAgentRunOptions): string[] {
-  const names = typeof options.finalToolNames === 'function'
-    ? options.finalToolNames()
-    : options.finalToolNames ?? []
-  return names.filter(Boolean)
-}
-
-function getAssistantToolCalls(message: AgentMessage): ToolCall[] {
-  if (message.role !== 'assistant') return []
-  return message.content
-    .filter((block): block is AgentToolCall => block.type === 'toolCall')
-    .map(block => ({ id: block.id, name: block.name, arguments: block.arguments ?? {} }))
-}
-
-function isFinalToolBatch(message: AgentMessage, finalToolNames: string[]): boolean {
-  return getAssistantToolCalls(message).some(toolCall => finalToolNames.includes(toolCall.name))
-}
-
-function toolResultReportsError(result: any): boolean {
-  if (result?.isError) return true
-  const details = result?.details
-  const rawContent = typeof details?.content === 'string'
-    ? details.content
-    : typeof result?.content?.[0]?.text === 'string'
-      ? result.content[0].text
-      : ''
-  if (!rawContent.trim()) return false
-  try {
-    const parsed = JSON.parse(rawContent)
-    return parsed?.ok === false || typeof parsed?.error === 'string'
-  } catch {
-    return false
-  }
-}
-
-function createProviderStream(
-  modelRef: ProviderModelRef,
-  model: Model<any>,
-  forcedToolName: () => string | null,
-  options: PiAgentRunOptions,
-  streamContext: PiContext,
-  streamOptions?: SimpleStreamOptions,
-  onForcedCallWithoutArgs?: (forcedToolName: string) => void
-): AssistantMessageEventStream {
-  const stream = createAssistantMessageEventStream()
-
-  void (async () => {
-    let text = ''
-    let reasoning = ''
-    const toolCalls: ToolCall[] = []
-    let textStarted = false
-    let thinkingStarted = false
-    const partialContent: any[] = []
-    const partial = () => makeAssistantMessage(model, [...partialContent], 'stop')
-    const pushText = (token: string) => {
-      if (!token) return
-      if (!textStarted) {
-        textStarted = true
-        partialContent.push({ type: 'text', text: '' })
-        stream.push({ type: 'text_start', contentIndex: partialContent.length - 1, partial: partial() })
-      }
-      text += token
-      const textBlock = partialContent.find((block: any) => block.type === 'text')
-      if (textBlock) textBlock.text = text
-      stream.push({
-        type: 'text_delta',
-        contentIndex: partialContent.findIndex((block: any) => block.type === 'text'),
-        delta: token,
-        partial: partial(),
-      })
-    }
-    const pushReasoning = (token: string) => {
-      if (!token) return
-      if (!thinkingStarted) {
-        thinkingStarted = true
-        partialContent.push({ type: 'thinking', thinking: '' })
-        stream.push({ type: 'thinking_start', contentIndex: partialContent.length - 1, partial: partial() })
-      }
-      reasoning += token
-      const thinkingBlock = partialContent.find((block: any) => block.type === 'thinking')
-      if (thinkingBlock) thinkingBlock.thinking = reasoning
-      stream.push({
-        type: 'thinking_delta',
-        contentIndex: partialContent.findIndex((block: any) => block.type === 'thinking'),
-        delta: token,
-        partial: partial(),
-      })
-    }
-
-    stream.push({ type: 'start', partial: partial() })
-    try {
-      const providerMessages = piMessagesToChat(streamContext.messages, streamContext.systemPrompt ?? '')
-      const providerTools: ToolDefinition[] = (streamContext.tools ?? []).map(tool => ({
-        name: tool.name,
-        description: tool.description,
-        parameters: tool.parameters as ToolDefinition['parameters'],
-      }))
-      const signal = streamOptions?.signal
-      let response: FunctionCallingResponse | null = null
-      let streamError: Error | null = null
-      const onToolCall = (toolCall: ToolCall) => {
-        const existingIndex = toolCalls.findIndex(existing =>
-          toolCall.id && existing.id
-            ? existing.id === toolCall.id
-            : !toolCall.id && !existing.id && existing.name === toolCall.name
-        )
-        const incomingArguments = toolCall.arguments ?? {}
-        const hasIncomingArguments = Object.keys(incomingArguments).length > 0
-
-        // DSML recovery and OpenAI-compatible relays can report the same
-        // function once with an id and once without one. If either copy has no
-        // arguments, merge it into the other copy instead of executing a second
-        // empty call.
-        const mergeEmptyArgumentDuplicate = existingIndex < 0 && toolCall.name
-          ? toolCalls.findIndex(existing =>
-            existing.name === toolCall.name
-            && (!hasIncomingArguments || Object.keys(existing.arguments ?? {}).length === 0)
-          )
-          : -1
-        const resolvedIndex = existingIndex >= 0 ? existingIndex : mergeEmptyArgumentDuplicate
-
-        if (resolvedIndex >= 0) {
-          const existing = toolCalls[resolvedIndex]
-          const mergedToolCall = hasIncomingArguments
-            ? { ...existing, ...toolCall, arguments: incomingArguments }
-            : { ...existing, id: toolCall.id || existing.id, name: toolCall.name || existing.name }
-          toolCalls[resolvedIndex] = mergedToolCall
-
-          const partialIndex = partialContent.findIndex((block: any) =>
-            block.type === 'toolCall'
-            && (toolCall.id ? block.id === toolCall.id : block.name === toolCall.name)
-          )
-          if (partialIndex >= 0) {
-            partialContent[partialIndex] = {
-              type: 'toolCall' as const,
-              id: mergedToolCall.id,
-              name: mergedToolCall.name,
-              arguments: mergedToolCall.arguments ?? {},
-            }
-          }
-          return
-        }
-
-        toolCalls.push(toolCall)
-        const piToolCall = {
-          type: 'toolCall' as const,
-          id: toolCall.id,
-          name: toolCall.name,
-          arguments: incomingArguments,
-        }
-        partialContent.push(piToolCall)
-        stream.push({ type: 'toolcall_start', contentIndex: partialContent.length - 1, partial: partial() })
-        stream.push({ type: 'toolcall_end', contentIndex: partialContent.length - 1, toolCall: piToolCall, partial: partial() })
-      }
-
-      if (providerTools.length > 0) {
-        await providerManager.streamWithTools(
-          providerMessages,
-          modelRef,
-          providerTools,
-          {
-            onToken: pushText,
-            onReasoningToken: pushReasoning,
-            onToolCall,
-            onToolResult: () => {},
-            onComplete: value => { response = value },
-            onError: error => { streamError = error },
-          },
-          options.maxTokens,
-          streamOptions?.temperature ?? options.temperature,
-          forcedToolName()
-            ? { toolChoice: { type: 'function', function: { name: forcedToolName()! } } }
-            : undefined,
-          signal
-        )
-      } else {
-        await providerManager.stream(
-          providerMessages,
-          modelRef,
-          {
-            onToken: pushText,
-            onReasoningToken: pushReasoning,
-            onComplete: value => {
-              response = { content: value, tool_calls: [], finish_reason: 'stop' }
-            },
-            onError: error => { streamError = error },
-          },
-          options.maxTokens,
-          streamOptions?.temperature ?? options.temperature,
-          signal
-        )
-      }
-
-      if (streamError) throw streamError
-      const completedResponse = response as FunctionCallingResponse | null
-      if (!completedResponse) throw new Error('Pi provider stream completed without a response')
-      if (completedResponse.reasoning_content && completedResponse.reasoning_content.length > reasoning.length) {
-        pushReasoning(completedResponse.reasoning_content.slice(reasoning.length))
-      }
-      if (completedResponse.content && completedResponse.content.length > text.length) {
-        pushText(completedResponse.content.slice(text.length))
-      }
-      for (const toolCall of completedResponse.tool_calls) onToolCall(toolCall)
-
-      // Some OpenAI-compatible relays honor a forced tool_choice but drop the
-      // arguments entirely. Detect that once (only for tools whose schema
-      // actually requires arguments) and let the caller disable forcing so
-      // later rounds ask for the tool through the turn prompt instead.
-      const requestedForcedTool = forcedToolName()
-      if (requestedForcedTool && onForcedCallWithoutArgs) {
-        const forcedCalls = completedResponse.tool_calls.filter(toolCall => toolCall.name === requestedForcedTool)
-        const forcedDefinition = options.tools?.find(tool => tool.name === requestedForcedTool)
-        const forcedToolRequiresArgs = !!forcedDefinition && (forcedDefinition.parameters.required?.length ?? 0) > 0
-        if (
-          forcedToolRequiresArgs
-          && forcedCalls.length > 0
-          && forcedCalls.every(toolCall => !toolCall.arguments || Object.keys(toolCall.arguments).length === 0)
-        ) {
-          onForcedCallWithoutArgs(requestedForcedTool)
-        }
-      }
-
-      if (textStarted) {
-        stream.push({
-          type: 'text_end',
-          contentIndex: partialContent.findIndex((block: any) => block.type === 'text'),
-          content: text,
-          partial: partial(),
-        })
-      }
-      if (thinkingStarted) {
-        stream.push({
-          type: 'thinking_end',
-          contentIndex: partialContent.findIndex((block: any) => block.type === 'thinking'),
-          content: reasoning,
-          partial: partial(),
-        })
-      }
-
-      const finalContent = [
-        ...(reasoning ? [{ type: 'thinking', thinking: reasoning }] : []),
-        ...(text ? [{ type: 'text', text }] : []),
-        ...toolCalls.map(toolCall => ({
-          type: 'toolCall' as const,
-          id: toolCall.id,
-          name: toolCall.name,
-          arguments: toolCall.arguments ?? {},
-        })),
-      ]
-      const finalMessage = makeAssistantMessage(
-        model,
-        finalContent,
-        completedResponse.finish_reason === 'length' ? 'length' : toolCalls.length ? 'toolUse' : 'stop'
-      )
-      stream.push({
-        type: 'done',
-        reason: finalMessage.stopReason === 'length' ? 'length' : toolCalls.length ? 'toolUse' : 'stop',
-        message: finalMessage,
-      })
-    } catch (error: any) {
-      const message = error instanceof Error ? error.message : String(error)
-      const aborted = streamOptions?.signal?.aborted
-      const finalMessage = makeAssistantMessage(
-        model,
-        [
-          ...(reasoning ? [{ type: 'thinking', thinking: reasoning }] : []),
-          ...(text ? [{ type: 'text', text }] : []),
-        ],
-        aborted ? 'aborted' : 'error',
-        message
-      )
-      stream.push({
-        type: 'error',
-        reason: aborted ? 'aborted' : 'error',
-        error: finalMessage,
-      })
-    }
-  })()
-
-  return stream
-}
+import {
+  textFromContent,
+  proseFromContent,
+  parseToolArguments,
+  chatMessagesToPi,
+  piMessagesToChat,
+  providerApi,
+  thinkingLevel,
+  createPiModel,
+  makeAssistantMessage,
+  getFinalToolNames,
+  getAssistantToolCalls,
+  isFinalToolBatch,
+  toolResultReportsError,
+} from './piMessages'
+import { createProviderStream } from './piStream'
 
 function createPiTool(
   definition: ToolDefinition,
@@ -591,6 +145,7 @@ export async function runPiAgent(options: PiAgentRunOptions): Promise<PiAgentRun
 
   let forcedFinalTool: string | null = null
   let forcedToolChoiceDisabled = false
+  let degradedToText = false
   let agent: Agent
   let totalRounds = 0
   let consecutiveNoToolRounds = 0
@@ -628,6 +183,8 @@ export async function runPiAgent(options: PiAgentRunOptions): Promise<PiAgentRun
     ),
     transformContext: contextTransformer.transform,
     afterToolCall: async ({ assistantMessage, toolCall, result, isError }) => {
+      const details = result?.details as ToolResult | undefined
+      if (details?.cancelled) return { terminate: true }
       const finalNames = getFinalToolNames(options)
       const batchHasFinalTool = finalNames.length > 0 && assistantMessage.content
         .filter((block): block is AgentToolCall => block.type === 'toolCall')
@@ -674,7 +231,7 @@ export async function runPiAgent(options: PiAgentRunOptions): Promise<PiAgentRun
       options.onToolStatus?.({
         callId: event.toolCallId,
         name: event.toolName,
-        status: event.isError ? 'error' : 'success',
+        status: details?.cancelled ? 'cancelled' : event.isError ? 'error' : 'success',
         result: details,
         detail: details?.content || resultText,
       })
@@ -742,7 +299,10 @@ export async function runPiAgent(options: PiAgentRunOptions): Promise<PiAgentRun
 
     if (consecutiveNoToolRounds >= 2) forcedFinalTool = finalNames[0]
     if (consecutiveNoToolRounds >= 6) {
-      workflowError = new Error(`${options.workflowName ?? 'Pi Agent'} tool workflow stalled: the model did not call ${finalNames.join(' or ')}.`)
+      // Reasoning models sometimes keep answering in prose. Degrade to their
+      // text output instead of failing the whole workflow; the agent's parser
+      // and validation decide whether the text is usable.
+      degradedToText = true
       agent.abort()
       return
     }
@@ -780,14 +340,16 @@ export async function runPiAgent(options: PiAgentRunOptions): Promise<PiAgentRun
     error.name = 'AbortError'
     throw error
   }
-  if (agent.state.errorMessage) {
+  if (agent.state.errorMessage && !degradedToText) {
     throw new Error(agent.state.errorMessage)
   }
 
   const finalPiMessages = agent.state.messages
-  const finalAssistantMessage = [...finalPiMessages].reverse().find(message => message.role === 'assistant') as AssistantMessage | undefined
+  const finalAssistantMessage = degradedToText
+    ? latestAssistant
+    : [...finalPiMessages].reverse().find(message => message.role === 'assistant') as AssistantMessage | undefined
   const finalContent = options.getToolResultContent?.()
-    ?? (finalAssistantMessage ? textFromContent(finalAssistantMessage.content) : '')
+    ?? (finalAssistantMessage ? proseFromContent(finalAssistantMessage.content) : '')
 
   return {
     content: finalContent,

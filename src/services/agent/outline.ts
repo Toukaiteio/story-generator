@@ -62,7 +62,6 @@ export class OutlineExpert extends BaseAgent {
 
   protected async handleToolCall(toolCall: ToolCall, context: Record<string, any>): Promise<ToolResult> {
     if (toolCall.name === 'create_outline' || toolCall.name === 'refine_outline') {
-      // Store the outline data in context
       context._outlineData = toolCall.arguments
       return {
         tool_call_id: toolCall.id,

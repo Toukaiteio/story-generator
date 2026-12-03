@@ -340,12 +340,10 @@ export function compressMessages(
     return { messages, compressedCount: 0, savedTokens: 0 }
   }
 
-  // Separate system message, middle messages, and last user message
   const hasSystem = messages.length > 0 && messages[0].role === 'system'
   const systemMsg = hasSystem ? messages[0] : null
   const rest = hasSystem ? messages.slice(1) : [...messages]
 
-  // Find the last user message to always preserve it
   let lastUserIdx = -1
   for (let i = rest.length - 1; i >= 0; i--) {
     if (rest[i].role === 'user') {
@@ -358,11 +356,9 @@ export function compressMessages(
   const candidates = lastUserIdx >= 0 ? rest.slice(0, lastUserIdx) : rest.slice(0, -1)
 
   if (candidates.length === 0) {
-    // Nothing to compress
     return { messages, compressedCount: 0, savedTokens: 0 }
   }
 
-  // Compress from oldest to newest until we fit
   let compressCount = 0
   let currentTokens = totalTokens
 

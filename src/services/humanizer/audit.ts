@@ -1,4 +1,4 @@
-import { HUMANIZER_RULES, type HumanizerMatch, type HumanizerSeverity } from './rules'
+import { rulesForText, type HumanizerMatch, type HumanizerSeverity } from './rules'
 
 export interface HumanizerIssue {
   ruleId: string
@@ -25,7 +25,7 @@ export function auditHumanText(text: string): HumanizerAudit {
   const counts: Record<HumanizerSeverity, number> = { high: 0, medium: 0, low: 0 }
 
   if (source) {
-    for (const rule of HUMANIZER_RULES) {
+    for (const rule of rulesForText(source)) {
       let matches: HumanizerMatch[] = []
       try {
         matches = rule.detect(source)
@@ -59,7 +59,10 @@ export function formatAuditForPrompt(audit: HumanizerAudit, limit = 10): string 
   const lines = audit.issues
     .slice(0, limit)
     .map(issue => `- [${issue.ruleId}] "${issue.excerpt}" → ${issue.advice}`)
-  return `Detected AI-writing tells:\n${lines.join('\n')}`
+  const heading = audit.issues.some(issue => issue.ruleId.startsWith('zh-'))
+    ? '检测到以下 AI 写作痕迹：'
+    : 'Detected AI-writing tells:'
+  return `${heading}\n${lines.join('\n')}`
 }
 
 export function summarizeAudit(audit: HumanizerAudit): string {

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Sparkles, X } from 'lucide-vue-next'
+import { X } from 'lucide-vue-next'
 import {
   buildMarkDictionary,
   splicePlainText,
   type MarkDictionary,
 } from '@/app'
 import {
+  editorBlockAtOffset,
   readEditorText,
   readSelectionOffsets,
   renderEditorContent,
@@ -16,8 +17,12 @@ import {
 } from './editorDom'
 import ElementMarkPopover from './ElementMarkPopover.vue'
 import ElementCompletion from './ElementCompletion.vue'
+import InlineCopilotBox from './InlineCopilotBox.vue'
 import { useElementMarkHover } from '@/composables/useElementMarkHover'
-import { useInlineReview, type InlineReviewRange } from '@/composables/useInlineReview'
+import {
+  useInlineReview,
+  type InlineReviewPayload,
+} from '@/composables/useInlineReview'
 import {
   applyCompletion,
   resolveCompletion,
@@ -27,6 +32,7 @@ import {
 } from '@/app'
 import type { StoryElement } from '@/types/element'
 import type { ReviewSession } from '@/stores/chapterReview'
+import { useUiStore } from '@/stores/ui'
 import { buildInlineDiffLayout } from '@/app'
 import { translatePhrase } from '@/i18n'
 
@@ -34,6 +40,7 @@ const props = defineProps<{
   modelValue: string
   elements?: StoryElement[]
   chapterIndex: number
+  chapterTitle?: string
   placeholder?: string
   /** Live review for the current chapter, rendered inline in the prose. */
   inlineReview?: ReviewSession | null
@@ -47,12 +54,8 @@ const emit = defineEmits<{
   'inline-decide-all': [decision: 'accepted' | 'rejected']
   'inline-dismiss': []
   'inline-open': []
-  'inline-request': [payload: {
-    instruction: string
-    original: string
-    range: InlineReviewRange
-    context: { chapterTitle: string; chapterNumber: number; before: string; after: string }
-  }]
+  'inline-request': [payload: InlineReviewPayload]
+  'inline-abort': []
 }>()
 
 const tr = translatePhrase
@@ -75,8 +78,44 @@ const inline = useInlineReview({
   root,
   busy: () => composing.value,
   chapterNumber: () => props.chapterIndex + 1,
+  chapterTitle: () => props.chapterTitle ?? '',
   onSubmit: payload => emit('inline-request', payload),
+  onAbort: () => emit('inline-abort'),
 })
+
+const ui = useUiStore()
+
+// The Ctrl+I input lives inside the prose flow: it is an island in the
+// imperatively painted paragraph list, so the surrounding text wraps around it.
+const inlineHost = ref<HTMLElement | null>(null)
+
+function placeInlineHost() {
+  const node = root.value
+  const host = inlineHost.value
+  if (!node || !host) return
+  if (!inlineOpen.value || props.inlineReview) {
+    host.remove()
+    return
+  }
+  const block = editorBlockAtOffset(node, inline.range.value.start)
+  if (block) node.insertBefore(host, block)
+  else node.append(host)
+}
+
+/** Paints plain prose and keeps the in-flow Ctrl+I host attached after the wipe. */
+function paintPlain(node: HTMLElement, text: string) {
+  renderEditorContent(node, text, dictionary.value)
+  placeInlineHost()
+}
+
+const inlineBoxRef = ref<InstanceType<typeof InlineCopilotBox> | null>(null)
+watch(
+  () => inlineBoxRef.value?.inputRef ?? null,
+  el => {
+    inline.input.value = el
+  },
+  { immediate: true },
+)
 
 const dictionaryKey = computed(() => (props.elements ?? [])
   .map(element => `${element.id}\u0000${element.name}\u0000${(element.aliases ?? []).join('\u0001')}`)
@@ -202,27 +241,23 @@ const inlineOpen = inline.open
 const instruction = inline.instruction
 const generating = inline.generating
 const inlineError = inline.error
-const instructionInput = inline.input
+
 const waitingBox = computed(() => {
   if (!generating.value) return null
   const anchor = inline.anchor.value
   const container = root.value?.parentElement?.getBoundingClientRect() ?? null
-  const left = Math.max(8, Math.min(anchor?.left ?? 24, window.innerWidth - 240))
+  const left = Math.max(8, Math.min(anchor?.left ?? 24, window.innerWidth - 260))
   const containerBottom = container ? container.bottom - 12 : window.innerHeight - 12
   const top = Math.max(8, Math.min((anchor?.bottom ?? 80) + 6, containerBottom - 40))
   return { left, top }
 })
 
-const inlineBox = computed(() => {
-  if (!inlineOpen.value) return null
-  const anchor = inline.anchor.value
-  const container = root.value?.parentElement?.getBoundingClientRect() ?? null
-  const width = Math.min(420, window.innerWidth - 24)
-  const left = Math.max(8, Math.min(anchor?.left ?? 24, window.innerWidth - width - 8))
-  const containerBottom = container ? container.bottom - 8 : window.innerHeight - 8
-  const top = Math.min((anchor?.bottom ?? 80) + 8, containerBottom - 150)
-  return { left, top: Math.max(8, top), width }
-})
+watch(inlineOpen, () => placeInlineHost())
+
+function abortWaiting() {
+  emit('inline-abort')
+  inline.finish()
+}
 
 function emitSelection() {
   const node = root.value
@@ -246,7 +281,7 @@ function applyHistory(snapshot: { text: string; selection: EditorSelection | nul
   closeCompletion()
   emit('update:modelValue', snapshot.text)
   lastValue = snapshot.text
-  renderEditorContent(node, snapshot.text, dictionary.value)
+  paintPlain(node, snapshot.text)
   if (snapshot.selection) restoreSelectionOffsets(node, snapshot.selection)
   emitSelection()
 }
@@ -339,7 +374,7 @@ function acceptCompletion(item: CompletionItem) {
   closeCompletion()
   emit('update:modelValue', next.text)
   lastValue = next.text
-  renderEditorContent(node, next.text, dictionary.value)
+  paintPlain(node, next.text)
   restoreSelectionOffsets(node, { start: next.caret, end: next.caret })
   node.focus()
   emitSelection()
@@ -383,10 +418,11 @@ function paint(preserveSelection = true) {
     renderInlineDiff(node, reviewLayout.value, dictionary.value)
     lastValue = props.modelValue
     toolbarPos.value = null
+    placeInlineHost()
     void nextTick(updateToolbarPosition)
     return
   }
-  renderEditorContent(node, props.modelValue, dictionary.value)
+  paintPlain(node, props.modelValue)
   lastValue = props.modelValue
   if (selection) restoreSelectionOffsets(node, selection)
   emitSelection()
@@ -401,7 +437,7 @@ function paintFromDom() {
   if (text !== lastValue) recordHistory(lastValue, lastSelection)
   emit('update:modelValue', text)
   lastValue = text
-  renderEditorContent(node, text, dictionary.value)
+  paintPlain(node, text)
   if (selection) restoreSelectionOffsets(node, selection)
   emitSelection()
 }
@@ -453,7 +489,7 @@ function insertPlainText(text: string) {
   const next = splicePlainText(current, selection.start, selection.end, text)
   emit('update:modelValue', next.text)
   lastValue = next.text
-  renderEditorContent(node, next.text, dictionary.value)
+  paintPlain(node, next.text)
   restoreSelectionOffsets(node, { start: next.caret, end: next.caret })
   emitSelection()
 }
@@ -490,7 +526,7 @@ function onKeydown(event: KeyboardEvent) {
     return
   }
   const modifier = event.metaKey || event.ctrlKey
-  if (modifier && (event.key === 'i' || event.key === 'I')) {
+  if (modifier && !event.shiftKey && (event.key === 'i' || event.key === 'I')) {
     event.preventDefault()
     openInline()
     return
@@ -555,6 +591,7 @@ function clearSelection() {
 defineExpose({
   insertPlainText,
   openInline,
+  appendInlineToken: (token: string) => inline.appendStreamToken(token),
   finishInline: () => inline.finish(),
   failInline: (message: string) => inline.fail(message),
 })
@@ -585,6 +622,11 @@ watch(dictionaryKey, () => {
 
 onMounted(() => {
   paint(false)
+  const host = document.createElement('div')
+  host.className = 'inline-copilot-host'
+  host.dataset.inlineHost = 'true'
+  host.contentEditable = 'false'
+  inlineHost.value = host
   const node = root.value
   if (!node) return
   node.addEventListener('mouseover', hover.handleMouseOver)
@@ -598,6 +640,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  inlineHost.value?.remove()
+  inlineHost.value = null
   const node = root.value
   if (node) {
     node.removeEventListener('mouseover', hover.handleMouseOver)
@@ -638,10 +682,10 @@ watch([activeHunkId, reviewLayout], () => {
 </script>
 
 <template>
-  <div class="relative flex min-h-0 flex-1 flex-col">
+  <div class="relative flex min-h-0 flex-1 flex-col" :class="{ 'editor-indent': ui.autoParagraphIndent }">
     <div
       ref="root"
-      class="editor-surface min-h-0 w-full flex-1 overflow-y-auto rounded-ios bg-surface-1 px-8 py-6 text-base leading-[1.75] text-text-primary shadow-ios-pill outline-none transition-shadow focus:ring-2 focus:ring-inset focus:ring-accent/30"
+      class="editor-surface min-h-0 w-full flex-1 overflow-y-auto bg-surface-1 px-8 py-6 text-base leading-[1.75] text-text-primary outline-none"
       :contenteditable="inlineReview ? 'false' : 'true'"
       role="textbox"
       aria-multiline="true"
@@ -662,8 +706,8 @@ watch([activeHunkId, reviewLayout], () => {
     />
 
     <span
-      v-if="!modelValue.length"
-      class="pointer-events-none absolute left-8 top-6 text-base leading-[1.75] text-text-muted"
+      v-if="!modelValue.length && !inlineOpen"
+      class="editor-placeholder pointer-events-none absolute left-8 top-6 text-base leading-[1.75] text-text-muted"
     >{{ placeholder }}</span>
 
     <Teleport to="body">
@@ -674,34 +718,31 @@ watch([activeHunkId, reviewLayout], () => {
         data-inline-waiting
       >
         <span class="h-3 w-3 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
-        <span class="text-meta text-text-secondary">{{ tr('Generating rewrite') }}</span>
+        <span class="text-meta text-text-secondary">
+          {{ tr('Generating rewrite') }}{{ inline.streamingPreview.value.length ? ` · ${inline.streamingPreview.value.length}` : '' }}
+        </span>
+        <button
+          type="button"
+          class="app-icon-button h-5 w-5"
+          :aria-label="tr('Stop')"
+          @click="abortWaiting"
+        >
+          <X :size="12" />
+        </button>
       </div>
-      <div
-        v-if="inlineBox"
-        class="fixed z-[200] rounded-ios border border-line bg-surface-1 p-2.5 shadow-ios-lg"
-        :style="{ left: inlineBox.left + 'px', top: inlineBox.top + 'px', width: inlineBox.width + 'px' }"
-        data-inline-review
-        @mousedown.stop
-      >
-        <div class="flex items-center gap-1.5 px-1 pb-1.5">
-          <Sparkles :size="13" class="text-accent" />
-          <p class="text-meta font-medium text-text-primary">{{ tr('Inline edit') }}</p>
-          <button class="ml-auto app-icon-button h-6 w-6" :aria-label="tr('Cancel')" @click="inline.close()">
-            <X :size="13" />
-          </button>
-        </div>
-        <textarea
-          ref="instructionInput"
-          v-model="instruction"
-          rows="2"
-          class="w-full resize-none rounded-ios bg-surface-2 px-3 py-2 text-caption leading-relaxed text-text-primary outline-none ring-accent/40 placeholder:text-text-muted focus:ring-2 focus:ring-inset"
-          :placeholder="tr('Quick instruction for the AI')"
-          data-inline-input
-          @keydown="inline.onKeydown"
-        />
-        <p v-if="inlineError" class="px-1 pt-1 text-meta text-danger">{{ tr(inlineError) }}</p>
-        <p v-else class="px-1 pt-1 text-meta text-text-muted">{{ tr('Rewrite the selection, or the paragraph at the cursor') }}</p>
-      </div>
+    </Teleport>
+
+    <Teleport v-if="inlineHost" :to="inlineHost">
+      <InlineCopilotBox
+        v-if="inlineOpen"
+        ref="inlineBoxRef"
+        :target-kind="inline.targetKind.value"
+        :instruction="instruction"
+        :error="inlineError"
+        @update:instruction="instruction = $event"
+        @submit="inline.submit()"
+        @keydown="inline.onKeydown($event)"
+      />
     </Teleport>
 
     <ElementCompletion

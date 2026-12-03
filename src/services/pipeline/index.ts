@@ -9,8 +9,9 @@ export class StoryPipeline {
     chapterIndex: number,
     onToken?: (token: string) => void,
     proofreadingIssues?: any[],
-    onIntermediateChapter?: (chapter: StoryProject['chapters'][number]) => void | Promise<void>
+    onIntermediateChapter?: (chapter: StoryProject['chapters'][number]) => void | Promise<void>,
+    instruction?: string
   ) {
-    return polishChapterWorkflow(project, chapterIndex, onToken, proofreadingIssues, onIntermediateChapter)
+    return polishChapterWorkflow(project, chapterIndex, onToken, proofreadingIssues, onIntermediateChapter, instruction)
   }
 }

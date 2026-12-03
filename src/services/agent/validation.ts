@@ -61,6 +61,15 @@ export function containsChapterBreakdown(content: string) {
   return /(?:chapter\s*(?:one|two|three|four|five|six|seven|eight|nine|ten|[ivxlcdm]+|\d+)|第\s*[0-9一二三四五六七八九十百千]+\s*(?:章|节))/i.test(content)
 }
 
+/** Catches lazy model filler ("...", "…", "N/A") that would poison structured plans. */
+export function isPlaceholderText(value: unknown): boolean {
+  const text = String(value ?? '').trim()
+  if (!text) return true
+  if (/^(unknown|untitled|n\/a|null|none|\?)$/i.test(text)) return true
+  if (/^[.。·…\s]+$/.test(text)) return true
+  return /chapter\s*#?\s*\?|name\s*:\s*unknown/i.test(text)
+}
+
 export function validateCharacterRoleComposition(items: any[]): string[] {
   const issues: string[] = []
   let protagonistCount = 0

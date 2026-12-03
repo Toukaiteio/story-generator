@@ -54,6 +54,26 @@ describe('humanizer audit', () => {
     expect(text).toContain('Detected AI-writing tells')
     expect(text).toContain('not-x-but-y')
   })
+
+  it('flags Chinese AI tells that the English rules cannot see', () => {
+    const audit = auditHumanText(
+      '这不是凭空产生的能力，而是他情绪的燃料。她眼中闪过一丝慌乱，嘴角勾起一抹笑。空气仿佛凝固了。而这一切，才刚刚开始。',
+    )
+    const ids = audit.issues.map(issue => issue.ruleId)
+    expect(ids).toContain('zh-not-x-but-y')
+    expect(ids).toContain('zh-eye-cliche')
+    expect(ids).toContain('zh-air-cliche')
+    expect(ids).toContain('zh-cliche-closer')
+    expect(audit.blocking).toBe(true)
+  })
+
+  it('keeps clean Chinese prose and Chinese punctuation clean', () => {
+    const audit = auditHumanText(
+      '“你来了。”她把茶杯推过来，杯底在桌上刮出一声轻响。苏晨没有接，只看着窗外那截断掉的电线。',
+    )
+    expect(audit.issues).toEqual([])
+    expect(audit.score).toBe(100)
+  })
 })
 
 describe('humanizer directive', () => {
@@ -75,6 +95,14 @@ describe('humanizer directive', () => {
     const prompt = withHumanizer('Write the scene.')
     expect(prompt.startsWith('Write the scene.')).toBe(true)
     expect(prompt).toContain('Human prose rules')
+  })
+
+  it('uses the Chinese directive for Chinese projects', () => {
+    const directive = buildHumanizerDirective({ language: '中文' })
+    expect(directive).toContain('中文行文规则')
+    expect(directive).toContain('不是……而是……')
+    expect(directive).toContain('仿佛在诉说着')
+    expect(directive).not.toContain('Human prose rules')
   })
 })
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Loader2, Sparkles } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
@@ -7,15 +7,13 @@ import BaseSegmented from '@/components/ui/BaseSegmented.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseTag from '@/components/ui/BaseTag.vue'
 import {
-  useStoryProject,
   useWorkspaceUi,
   useWritingStyleLibrary,
   useStudioActions,
-  buildWritingStyleSnapshot,
+  createStoryFromSeed,
   type StorySeedDraft,
 } from '@/app'
 import { useToast } from '@/composables/useToast'
-import { generateId } from '@/lib/id'
 import { translatePhrase } from '@/i18n'
 
 const props = defineProps<{ modelValue: boolean }>()
@@ -26,7 +24,6 @@ const emit = defineEmits<{
 const tr = translatePhrase
 
 const ui = useWorkspaceUi()
-const projectStore = useStoryProject()
 const writingStyles = useWritingStyleLibrary()
 const actions = useStudioActions()
 const toast = useToast()
@@ -39,11 +36,14 @@ const styleId = ref('default')
 const drafting = ref(false)
 const creating = ref(false)
 const seed = ref<StorySeedDraft | null>(null)
+const elapsedSeconds = ref(0)
+const streamedChars = ref(0)
+let elapsedTimer: number | null = null
 
 const lengthOptions = [
-  { label: tr('Novella'), value: '6' },
-  { label: tr('Novel'), value: '12' },
-  { label: tr('Long'), value: '24' },
+  { label: tr('Novella'), value: '12' },
+  { label: tr('Novel'), value: '24' },
+  { label: tr('Long'), value: '48' },
 ]
 
 const styleOptions = computed(() => [
@@ -56,19 +56,45 @@ watch(() => props.modelValue, value => {
     seed.value = null
     drafting.value = false
     creating.value = false
+    stopTimer()
   }
 })
+
+onBeforeUnmount(stopTimer)
+
+function startTimer() {
+  stopTimer()
+  elapsedSeconds.value = 0
+  streamedChars.value = 0
+  elapsedTimer = window.setInterval(() => {
+    elapsedSeconds.value += 1
+  }, 1000)
+}
+
+function stopTimer() {
+  if (elapsedTimer !== null) {
+    window.clearInterval(elapsedTimer)
+    elapsedTimer = null
+  }
+}
 
 async function draftSeed() {
   if (!idea.value.trim() || drafting.value) return
   drafting.value = true
   seed.value = null
+  startTimer()
   try {
-    seed.value = await actions.draftStorySeed(idea.value.trim(), { language: language.value })
-    if (seed.value.chapterCount) length.value = String(Math.min(32, Math.max(1, seed.value.chapterCount)))
+    seed.value = await actions.draftStorySeed(idea.value.trim(), {
+      language: language.value,
+      targetChapters: Number(length.value),
+      onToken: token => {
+        streamedChars.value += token.length
+      },
+    })
   } catch (error: any) {
     toast.error(error?.message || 'Draft failed')
   } finally {
+    stopTimer()
     drafting.value = false
   }
 }
@@ -77,7 +103,11 @@ async function create() {
   if (!seed.value || creating.value) return
   creating.value = true
   try {
-    const project = await projectCreate(seed.value)
+    const project = await createStoryFromSeed(seed.value, {
+      language: language.value,
+      format: format.value,
+      styleId: styleId.value,
+    })
     emit('update:modelValue', false)
     emit('created', project.id)
   } catch (error: any) {
@@ -85,52 +115,6 @@ async function create() {
   } finally {
     creating.value = false
   }
-}
-
-async function projectCreate(draft: StorySeedDraft) {
-  const resolvedStyle = writingStyles.resolveStyleContent(styleId.value)
-  const style = writingStyles.getStyleById(styleId.value)
-  const project = await projectStore.createProject({
-    name: draft.name || 'Untitled Story',
-    theme: draft.theme,
-    genre: draft.genre,
-    targetReader: draft.targetReader,
-    language: language.value,
-    style: resolvedStyle || '',
-    styleId: styleId.value,
-    writingStyleSnapshot: buildWritingStyleSnapshot(style, resolvedStyle || ''),
-    writingFormat: format.value,
-    chapterCount: Number(length.value),
-    constraints: { required: [], forbidden: [] },
-    customRequirements: '',
-    directoryPath: ui.defaultStoragePath,
-  })
-  const characters = draft.characters.map((item, index) => ({
-    id: generateId(),
-    name: item.name || `Character ${index + 1}`,
-    role: item.role as 'protagonist' | 'antagonist' | 'supporting' | 'minor',
-    personality: item.personality,
-    appearance: item.appearance,
-    backstory: '',
-    motivation: item.motivation,
-    goals: item.goals,
-    conflicts: item.conflicts,
-    currentState: '',
-    relations: [],
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  }))
-
-  await projectStore.updateProject(project.id, {
-    outline: draft.outline || '',
-    chapterCount: Number(length.value),
-    theme: draft.theme || '',
-    genre: draft.genre || '',
-    targetReader: draft.targetReader || '',
-    characters,
-  })
-
-  return project
 }
 </script>
 
@@ -177,10 +161,10 @@ async function projectCreate(draft: StorySeedDraft) {
               </div>
             </div>
             <div class="flex justify-end gap-2 px-6 pb-5">
-              <BaseButton variant="secondary" size="sm" @click="emit('update:modelValue', false)">
+              <BaseButton variant="secondary" size="sm" :disabled="drafting" @click="emit('update:modelValue', false)">
                 {{ tr('Cancel') }}
               </BaseButton>
-              <BaseButton variant="primary" size="sm" :loading="drafting" :disabled="!idea.trim()" @click="draftSeed">
+              <BaseButton variant="primary" size="sm" :disabled="!idea.trim() || drafting" @click="draftSeed">
                 <Sparkles :size="15" />
                 <span>{{ tr('Draft blueprint') }}</span>
               </BaseButton>
@@ -216,7 +200,9 @@ async function projectCreate(draft: StorySeedDraft) {
 
           <div v-if="drafting" class="flex items-center justify-center gap-2 pb-4 text-caption text-text-muted">
             <Loader2 :size="15" class="animate-spin" />
-            {{ tr('Drafting the blueprint') }}
+            <span>
+              {{ tr('Drafting the blueprint') }} · {{ elapsedSeconds }}s<template v-if="streamedChars"> · {{ streamedChars }} {{ tr('chars') }}</template>
+            </span>
           </div>
         </div>
       </div>

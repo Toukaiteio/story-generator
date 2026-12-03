@@ -1,9 +1,11 @@
 import type { StoryProject } from '@/types/project'
+import type { Chapter } from '@/types/chapter'
 import type { ProviderModelRef } from '@/types/provider'
 import { getAgent } from '@/services/agent'
 import { useProviderStore } from '@/stores/provider'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { providerManager } from '@/services/provider'
+import { buildCanvasContext } from '@/services/pipeline/canvasContext'
 import { buildKnowledgeContextAsync, buildKnowledgeQuery } from '@/services/knowledge/context'
 
 export type PipelineStage = 'planning' | 'chapter-outline' | 'writing' | 'proofreading' | 'polishing'
@@ -63,6 +65,19 @@ export function getLinkedKnowledgeBases(project: StoryProject) {
   return knowledgeStore.knowledgeBases.filter(base => project.knowledgeBaseIds.includes(base.id))
 }
 
+/**
+ * The chapter's canvas slice, or '' when the canvas does not reference it.
+ * Knowledge node names resolve against the live library so the prompt names
+ * bases the agent can actually query.
+ */
+export function getCanvasContextForChapter(project: StoryProject, chapter: Chapter): string {
+  if (!project.canvas?.nodes.length) return ''
+  const knowledgeStore = useKnowledgeStore()
+  return buildCanvasContext(project, chapter.id, {
+    knowledgeBaseName: id => knowledgeStore.getKnowledgeBaseById(id)?.name,
+  })
+}
+
 export async function buildKnowledgeContextForProject(
   project: StoryProject,
   queryInput: Parameters<typeof buildKnowledgeQuery>[0],
@@ -101,7 +116,7 @@ export function preparePlanningRuntime(): PlanningRuntime {
   const storyPlannerAgent = getAgent('storyPlanner')
 
   outlineAgent.setModel(planningModel, 2048, 0.55, getContextTokens(providerStore, planningModel))
-  storyPlannerAgent.setModel(planningModel, 3072, 0.6, getContextTokens(providerStore, planningModel))
+  storyPlannerAgent.setModel(planningModel, 8192, 0.6, getContextTokens(providerStore, planningModel))
 
   const characterModel = providerStore.getAgentModelBinding('character') ?? providerStore.getDefaultModelRefForRole('character')
   characterAgent.setModel(
@@ -142,19 +157,19 @@ export function prepareRuntime(): FullRuntime {
   const polisherAgent = getAgent('polisher')
   const relationshipTrackerAgent = getAgent('relationshipTracker')
 
-  storyPlannerAgent.setModel(planningModel, 3072, 0.6, getContextTokens(providerStore, planningModel))
-  chapterTitlePlannerAgent.setModel(chapterPlannerModel, 4096, 0.7, getContextTokens(providerStore, chapterPlannerModel))
-  chapterPlannerAgent.setModel(chapterPlannerModel, 3072, 0.6, getContextTokens(providerStore, chapterPlannerModel))
-  writerAgent.setModel(writerModel, 4096, 0.8, getContextTokens(providerStore, writerModel))
-  proofreaderAgent.setModel(proofreaderModel, 4096, 0.2, getContextTokens(providerStore, proofreaderModel))
-  polisherAgent.setModel(polisherModel, 2048, 0.5, getContextTokens(providerStore, polisherModel))
+  storyPlannerAgent.setModel(planningModel, 8192, 0.6, getContextTokens(providerStore, planningModel))
+  chapterTitlePlannerAgent.setModel(chapterPlannerModel, 8192, 0.7, getContextTokens(providerStore, chapterPlannerModel))
+  chapterPlannerAgent.setModel(chapterPlannerModel, 8192, 0.6, getContextTokens(providerStore, chapterPlannerModel))
+  writerAgent.setModel(writerModel, 8192, 0.8, getContextTokens(providerStore, writerModel))
+  proofreaderAgent.setModel(proofreaderModel, 8192, 0.2, getContextTokens(providerStore, proofreaderModel))
+  polisherAgent.setModel(polisherModel, 8192, 0.5, getContextTokens(providerStore, polisherModel))
   /**
    * The relationship tracker reuses the proofreader model because it performs
    * a lightweight analysis pass over already-written content (character
    * interactions in finished chapters). This avoids an extra model binding
    * requirement without sacrificing inference quality.
    */
-  relationshipTrackerAgent.setModel(proofreaderModel, 2048, 0.2, getContextTokens(providerStore, proofreaderModel))
+  relationshipTrackerAgent.setModel(proofreaderModel, 4096, 0.2, getContextTokens(providerStore, proofreaderModel))
 
   return {
     providerStore,

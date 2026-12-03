@@ -221,12 +221,10 @@ Write everything in ${language || 'English'}.`
     try {
       const parsed = JSON.parse(extractJsonPayload(response))
 
-      // If this is an outline response (has title and synopsis)
       if (parsed.title && parsed.synopsis && parsed.outline) {
         return parsed
       }
 
-      // If this is a characters response
       if (parsed.characters && Array.isArray(parsed.characters)) {
         return parsed
       }
@@ -255,12 +253,10 @@ Write everything in ${language || 'English'}.`
       return issues
     }
 
-    // Validate outline response
     if (parsed.title !== undefined) {
       return this.validateOutlineOutput(parsed, issues)
     }
 
-    // Validate characters response
     if (parsed.characters !== undefined) {
       return this.validateCharactersOutput(parsed, issues, this.getTargetCharacterCount(context))
     }
@@ -375,7 +371,6 @@ Write everything in ${language || 'English'}.`
 
 
   protected buildRepairPrompt(context: Record<string, any>, previousResponse: string, issues: string[]): string {
-    // If we're repairing an outline (no outline data generated yet)
     if (!context._outlineData || previousResponse.includes('title')) {
       return `The previous story outline did not satisfy the required JSON schema.
 
@@ -393,7 +388,6 @@ The outline must be a concise story blueprint and must not include chapter divis
 Keep the story intent intact and do not omit any required fields.`
     }
 
-    // If we're repairing characters
     return `The previous character list did not satisfy the required JSON schema.
 
 Issues:
@@ -417,15 +411,12 @@ Keep the character concepts intact and do not omit any required fields. The list
       throw new Error(`${this.name} has no model assigned`)
     }
 
-    // Step 1: Generate outline
     const outlineResult = await this.executeOutlineGeneration(context, onToken)
     const outlineData = context._outlineData || JSON.parse(extractJsonPayload(outlineResult.content))
 
-    // Step 2: Generate characters based on outline
     const characterResult = await this.executeCharacterGeneration(context, outlineData, onToken)
     const characterData = context._charactersData || JSON.parse(extractJsonPayload(characterResult.content))
 
-    // Combine results
     const combined = {
       ...outlineData,
       characters: characterData,
@@ -451,12 +442,11 @@ Keep the character concepts intact and do not omit any required fields. The list
         : this.buildRepairPrompt(context, previousResponse, lastIssues)
 
       const messages = [
-        { role: 'system' as const, content: injectCustomSystemPrompt(this.getSystemPrompt()) },
+        { role: 'system' as const, content: injectCustomSystemPrompt(this.getSystemPrompt(), { language: typeof context.language === 'string' ? context.language : undefined }) },
         { role: 'user' as const, content: userPrompt },
       ]
 
 
-      // Use function calling with tools
       const tools = this.getOutlineTools()
       if (!this.model) throw new Error(`${this.name} has no model assigned`)
       
@@ -515,12 +505,11 @@ Keep the character concepts intact and do not omit any required fields. The list
         : this.buildRepairPrompt(context, previousResponse, lastIssues)
 
       const messages = [
-        { role: 'system' as const, content: injectCustomSystemPrompt(this.getCharacterSystemPrompt()) },
+        { role: 'system' as const, content: injectCustomSystemPrompt(this.getCharacterSystemPrompt(), { language: typeof context.language === 'string' ? context.language : undefined }) },
         { role: 'user' as const, content: userPrompt },
       ]
 
 
-      // Use function calling with tools
       const tools = this.getCharacterTools()
       if (!this.model) throw new Error(`${this.name} has no model assigned`)
       

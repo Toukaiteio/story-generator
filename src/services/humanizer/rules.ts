@@ -110,6 +110,207 @@ function fragmentDetector(text: string): HumanizerMatch[] {
   return []
 }
 
+export function isChineseProse(text: string): boolean {
+  const cjk = (text.match(/[\u3400-\u9fff]/g) ?? []).length
+  const latin = (text.match(/[A-Za-z]/g) ?? []).length
+  return cjk > 0 && cjk >= latin * 0.5
+}
+
+function chineseRepeatedOpeningDetector(text: string): HumanizerMatch[] {
+  const sentences = text
+    .split(/(?<=[。！？!?])/)
+    .map(sentence => sentence.trim())
+    .filter(Boolean)
+  for (let index = 2; index < sentences.length; index++) {
+    const current = sentences[index].slice(0, 2)
+    const previous = sentences[index - 1].slice(0, 2)
+    const before = sentences[index - 2].slice(0, 2)
+    if (current && current === previous && current === before) {
+      return [{
+        excerpt: `${sentences[index - 2]}${sentences[index - 1]}${sentences[index]}`.slice(0, 120),
+        index: 0,
+      }]
+    }
+  }
+  return []
+}
+
+function chineseFragmentDetector(text: string): HumanizerMatch[] {
+  const sentences = text
+    .split(/(?<=[。！？!?])/)
+    .map(sentence => sentence.trim())
+    .filter(Boolean)
+  let run = 0
+  for (const sentence of sentences) {
+    const length = (sentence.match(/[\u4e00-\u9fff]/g) ?? []).length
+    const isDialogue = /[“”「」『』"]/.test(sentence)
+    run = !isDialogue && length > 0 && length <= 6 ? run + 1 : 0
+    if (run >= 3) return [{ excerpt: sentence, index: 0 }]
+  }
+  return []
+}
+
+export const CHINESE_HUMANIZER_RULES: HumanizerRule[] = [
+  {
+    id: 'zh-chatbot-residue',
+    label: '聊天机器人残留',
+    severity: 'high',
+    advice: '删掉对话包装，只保留内容。',
+    detect: patternDetector(/(希望(这|这个回答)?能帮到你|希望这有帮助|这是一个好问题|需要我帮你|要不要我帮你|以下是|总结一下)/),
+  },
+  {
+    id: 'zh-knowledge-disclaimer',
+    label: '知识范围免责声明',
+    severity: 'high',
+    advice: '只写故事里已经确定的事实，删掉不确定声明。',
+    detect: patternDetector(/(据我所知|根据现有(资料|信息)|目前(尚)?无法(确认|确定)|截至[^。！？\n]{0,12}(资料|信息)有限|没有(公开|相关)资料)/),
+  },
+  {
+    id: 'zh-staged-runup',
+    label: '说明文式铺垫',
+    severity: 'high',
+    advice: '删掉铺垫，直接进入场景或动作。',
+    detect: patternDetector(/(值得注意的是|不得不说|毋庸置疑|毫无疑问|总而言之|总的来说|综上所述|由此可见|不难发现|众所周知|需要指出的是)/),
+  },
+  {
+    id: 'zh-not-x-but-y',
+    label: '“不是 X 而是 Y”对仗',
+    severity: 'high',
+    advice: '直接写出结论，不要用否定加转折的对仗。',
+    detect: patternDetector(/(不是|并非|不只是|不仅仅是)[^。！？\n]{0,60}(而是|更是)/),
+  },
+  {
+    id: 'zh-arguing-nobody',
+    label: '反驳没人提出的观点',
+    severity: 'high',
+    advice: '删掉假想的质疑，保留真正的陈述。',
+    detect: patternDetector(/(我不是说|这并不是说|别误会|你可能会想|有人可能会说|或许有人会问|有人会问)/),
+  },
+  {
+    id: 'zh-inflated-significance',
+    label: '空泛的意义拔高',
+    severity: 'high',
+    advice: '保留事实，删掉“象征着/见证了/意味深长”这类拔高。',
+    detect: patternDetector(/(仿佛|似乎|像是)(在)?(诉说|等待|宣告|见证|提醒|低语|守望)|(彰显|诠释|见证|赋予)[^。！？\n]{0,20}(意义|力量|价值|新的)|(意味深长|耐人寻味|令人深思|令人回味|令人陶醉)/),
+  },
+  {
+    id: 'zh-vague-source',
+    label: '模糊的信息来源',
+    severity: 'high',
+    advice: '点名具体的人或资料，或者删掉这句话。',
+    detect: patternDetector(/(专家(认为|表示|指出)|研究表明|数据显示|有分析(认为|指出)|业内人士(表示|认为)|据了解)/),
+  },
+  {
+    id: 'zh-generic-positive-ending',
+    label: '空泛的正能量收尾',
+    severity: 'high',
+    advice: '停在最后一个具体事实上，不要发祝福。',
+    detect: patternDetector(/(未来(充满|可期)|前途(无量|一片光明)|让我们一起期待|相信在不久的将来|一切都会好起来)/),
+  },
+  {
+    id: 'zh-cliche-closer',
+    label: '套路化结尾金句',
+    severity: 'high',
+    advice: '删掉金句，停在具体的动作或事实上。',
+    detect: patternDetector(/(而)?这一切[，,]?(才)?(刚刚开始|只是开始)|(故事|一切)[，,]?(才)?(刚刚开始|才刚刚开始)|未来的路还很长|前方还有很长的路要走|等待他(们)?的(是|将是)/),
+  },
+  {
+    id: 'zh-eye-cliche',
+    label: '眼神/嘴角套话',
+    severity: 'high',
+    advice: '用具体动作代替“眼中闪过一丝”“嘴角勾起一抹”。',
+    detect: patternDetector(/(眼中|眼底|眼神|嘴角|眉宇)(闪过|掠过|划过|勾起|浮现|流露)(一丝|一抹|一缕|一抹弧度|几分)/),
+  },
+  {
+    id: 'zh-air-cliche',
+    label: '空气/时间静止套话',
+    severity: 'high',
+    advice: '写在场的人具体做了什么，不要写空气或时间。',
+    detect: patternDetector(/(空气|气氛)(仿佛|似乎|好像)?(凝固|安静下来|变得(凝重|沉重)|静止)|时间(仿佛|似乎)(在这一刻)?(静止|停滞)/),
+  },
+  {
+    id: 'zh-abstract-words',
+    label: '抽象大词',
+    severity: 'medium',
+    advice: '换成具体的物件、动作或对话。',
+    detect: patternDetector(/(命运的齿轮|灵魂深处|心底深处|新的篇章|新的画卷|命运的(羁绊|安排)|宿命的(安排|召唤)|救赎|交织成|交织在一起|拉开(了)?序幕)/),
+  },
+  {
+    id: 'zh-vague-emotion',
+    label: '模糊的情绪概括',
+    severity: 'medium',
+    advice: '用身体反应或动作表现情绪，不要写“一种莫名的感觉”。',
+    detect: patternDetector(/(一种|某种)(莫名|说不清|难以言喻|前所未有|复杂)的[^。！？\n]{0,12}(感觉|情绪|不安|悸动|冲动)/),
+  },
+  {
+    id: 'zh-translationese',
+    label: '翻译腔',
+    severity: 'medium',
+    advice: '改成中文的自然说法。',
+    detect: patternDetector(/(在[^。！？\n]{0,20}的同时|对于[^。！？\n]{0,20}而言|关于[^。！？\n]{0,15}(方面|问题)|使得|被[^。！？\n]{0,12}所|进行(了)?(一次|一番)|作出(了)?[^。！？\n]{0,8}(决定|反应|回应))/),
+  },
+  {
+    id: 'zh-sales-language',
+    label: '宣传式措辞',
+    severity: 'medium',
+    advice: '直接说它是什么、发生了什么。',
+    detect: phraseDetector(['令人叹为观止', '美轮美奂', '蔚为壮观', '心驰神往', '流连忘返', '举世闻名', '完美无瑕', '无与伦比']),
+  },
+  {
+    id: 'zh-filler',
+    label: '说明文填充词',
+    severity: 'low',
+    advice: '删掉连接词，直接写下一句。',
+    detect: patternDetector(/(事实上|与此同时|换句话说|某种意义上|某种程度上|显而易见)/),
+  },
+  {
+    id: 'zh-repeated-opening',
+    label: '连续的相同句首',
+    severity: 'low',
+    advice: '换主语、合并句子，或改变句首。',
+    detect: chineseRepeatedOpeningDetector,
+  },
+  {
+    id: 'zh-dramatic-fragments',
+    label: '连续短句排比',
+    severity: 'low',
+    advice: '把碎片合并成具体的动作或事实。',
+    detect: chineseFragmentDetector,
+  },
+  {
+    id: 'zh-bold-decoration',
+    label: '装饰性加粗',
+    severity: 'medium',
+    advice: '删掉正文里的加粗。',
+    detect: boldDetector,
+  },
+  {
+    id: 'zh-emoji-decoration',
+    label: 'emoji 装饰',
+    severity: 'medium',
+    advice: '删掉正文和标题里的 emoji。',
+    detect: patternDetector(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u),
+  },
+  {
+    id: 'zh-english-ellipsis',
+    label: '英文省略号',
+    severity: 'low',
+    advice: '中文省略号用“……”。',
+    detect: patternDetector(/\.{3,}/),
+  },
+  {
+    id: 'zh-straight-quotes',
+    label: '直引号',
+    severity: 'low',
+    advice: '中文对话用“”。',
+    detect: patternDetector(/"|(?<=[\u4e00-\u9fff])'|'(?=[\u4e00-\u9fff])/),
+  },
+]
+
+export function rulesForText(text: string): HumanizerRule[] {
+  return isChineseProse(text) ? CHINESE_HUMANIZER_RULES : HUMANIZER_RULES
+}
+
 export const HUMANIZER_RULES: HumanizerRule[] = [
   {
     id: 'chatbot-residue',

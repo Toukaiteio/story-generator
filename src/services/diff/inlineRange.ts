@@ -3,6 +3,12 @@ export interface InlineTextRange {
   end: number
 }
 
+export type InlineTargetKind = 'selection' | 'paragraph' | 'cursor'
+
+export interface InlineTarget extends InlineTextRange {
+  kind: InlineTargetKind
+}
+
 function lineBounds(text: string, caret: number): InlineTextRange {
   let start = Math.max(0, Math.min(caret, text.length))
   while (start > 0 && text[start - 1] !== '\n') start -= 1
@@ -41,4 +47,26 @@ export function paragraphRangeAt(text: string, caret: number): InlineTextRange {
   }
 
   return current
+}
+
+/**
+ * Resolves the Ctrl+I target from the live selection: explicit selection wins,
+ * a caret inside a non-empty paragraph targets that paragraph, and a caret on
+ * an empty line or empty chapter targets cursor insertion.
+ */
+export function inlineTargetAt(
+  text: string,
+  selectionStart: number,
+  selectionEnd: number,
+): InlineTarget {
+  const source = typeof text === 'string' ? text : ''
+  const start = Math.max(0, Math.min(selectionStart, source.length))
+  const end = Math.max(start, Math.min(selectionEnd, source.length))
+  if (start !== end) return { kind: 'selection', start, end }
+
+  const line = lineBounds(source, end)
+  if (source.slice(line.start, line.end).trim()) {
+    return { kind: 'paragraph', start: line.start, end: line.end }
+  }
+  return { kind: 'cursor', start: end, end }
 }

@@ -24,7 +24,14 @@
   }
 
   :focus-visible {
-    @apply rounded-full outline-none ring-2 ring-accent/60 ring-offset-2 ring-offset-surface-0;
+    outline: 2px solid rgba(0, 122, 255, 0.6);
+    outline-offset: 2px;
+  }
+
+  /* Fields carry their own focus affordance (border, ring, or hosting pill);
+     a detached outline ring double-frames them. */
+  :is(input, textarea):focus-visible {
+    outline: none;
   }
 }
 
@@ -219,12 +226,24 @@
     @apply bg-danger-subtle;
   }
 
-  /* One 48px control row per primary view; nothing else sits above the content. */
+  /* One 48px control row per primary view; nothing else sits above the content.
+     It doubles as the Electron title bar: drag from the empty stretches,
+     interact with everything else. */
   .studio-row {
     min-height: 48px;
     max-height: 48px;
     border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    -webkit-app-region: drag;
     @apply bg-surface-1;
+  }
+
+  .studio-row button,
+  .studio-row input,
+  .studio-row textarea,
+  .studio-row nav,
+  .studio-row .capsule,
+  .studio-row [data-no-drag] {
+    -webkit-app-region: no-drag;
   }
 
   .app-drawer {
@@ -268,6 +287,22 @@
 
   .editor-surface .editor-paragraph {
     min-height: 1.75em;
+  }
+
+  /* Auto first-line indent: display-only, the stored text is never modified.
+     The class lives on the editor wrapper: the placeholder overlay is a
+     sibling of the surface, so both must sit under one ancestor. */
+  .editor-indent .editor-paragraph,
+  .editor-indent .editor-placeholder {
+    text-indent: 2em;
+  }
+
+  /* The Ctrl+I input sits in the prose flow, flush left, squeezing text apart. */
+  .editor-surface .inline-copilot-host {
+    position: relative;
+    z-index: 1;
+    width: 80%;
+    margin: 8px 0;
   }
 
   /* Inline review: VS Code-style marks in the prose, no panel or block card. */
@@ -396,6 +431,11 @@
     @apply bg-surface-1;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
     transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  /* The pill carries the focus indicator; nested fields draw none of their own. */
+  .composer :is(input, textarea) {
+    outline: none;
   }
 
   .composer:focus-within {

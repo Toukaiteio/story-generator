@@ -26,6 +26,8 @@ export interface ToolCall {
 export interface ToolResult {
   tool_call_id: string
   content: string
+  /** The user stopped the run while this tool was executing. */
+  cancelled?: boolean
 }
 
 export interface FunctionCallingOptions {

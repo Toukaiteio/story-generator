@@ -38,6 +38,9 @@ declare global {
     shell: {
       reveal: (path: string) => Promise<boolean>
     }
+    net: {
+      fetch: (url: string) => Promise<string>
+    }
     project: {
       list: () => Promise<any[]>
       load: (id: string, directoryPath?: string) => Promise<any | null>
@@ -47,6 +50,7 @@ declare global {
     vibeChat: {
       load: (projectId: string, directoryPath: string | undefined, key: string) => Promise<any | null>
       save: (projectId: string, directoryPath: string | undefined, key: string, payload: any) => Promise<boolean>
+      delete: (projectId: string, directoryPath: string | undefined, key: string) => Promise<boolean>
     }
     provider: {
       listModels: (request: { type: ProviderType; apiKey: string; baseUrl: string }) => Promise<any>

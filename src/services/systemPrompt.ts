@@ -1,5 +1,5 @@
 import { readJsonStorage } from '@/lib/storage'
-import { withHumanizer } from '@/services/humanizer'
+import { withHumanizer, type HumanizerDirectiveOptions } from '@/services/humanizer'
 
 const UI_STORAGE_KEY = 'story-generator.ui.v1'
 
@@ -16,8 +16,11 @@ export function getCustomSystemPrompt(): string {
   return normalizeCustomSystemPrompt(persisted.customSystemPrompt)
 }
 
-export function injectCustomSystemPrompt(systemPrompt: string): string {
-  const base = withHumanizer(systemPrompt)
+export function injectCustomSystemPrompt(
+  systemPrompt: string,
+  humanizer: HumanizerDirectiveOptions = {},
+): string {
+  const base = withHumanizer(systemPrompt, humanizer)
   const customPrompt = getCustomSystemPrompt()
   if (!customPrompt) return base
   if (base.startsWith(customPrompt)) return base

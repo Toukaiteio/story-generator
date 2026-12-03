@@ -90,7 +90,6 @@ export class DetailerExpert extends BaseAgent {
 
   protected async handleToolCall(toolCall: ToolCall, context: Record<string, any>): Promise<ToolResult> {
     if (toolCall.name === 'refine_configuration') {
-      // Store the refined configuration in context
       context._refinedConfig = toolCall.arguments
       return {
         tool_call_id: toolCall.id,

@@ -1,7 +1,10 @@
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useStoryProject, useStudioActions, type ChapterAuditIssue, type SelectionAction } from '@/app'
 import { useChapterReview } from '@/stores/chapterReview'
+import { useConceptStore } from '@/stores/concepts'
+import { useUiStore } from '@/stores/ui'
 import { useToast } from '@/composables/useToast'
+import { translatePhrase } from '@/i18n'
 import type { Chapter } from '@/types/chapter'
 
 const SELECTION_LABELS: Record<SelectionAction, string> = {
@@ -22,13 +25,20 @@ export function useChapterEditor(chapter: () => Chapter | null) {
   const projectStore = useStoryProject()
   const actions = useStudioActions()
   const reviewStore = useChapterReview()
+  const conceptStore = useConceptStore()
+  const ui = useUiStore()
   const toast = useToast()
+  const tr = translatePhrase
 
   const title = ref('')
+  const savedTitle = ref('')
   const content = ref('')
   const savedContent = ref('')
   const saving = ref(false)
-  const dirty = computed(() => content.value !== savedContent.value)
+  const dirty = computed(() =>
+    content.value !== savedContent.value
+    || (title.value.trim() !== '' && title.value.trim() !== savedTitle.value),
+  )
 
   const selStart = ref(0)
   const selEnd = ref(0)
@@ -38,17 +48,19 @@ export function useChapterEditor(chapter: () => Chapter | null) {
   const working = ref(false)
   const humanizing = ref(false)
   const streaming = ref(false)
+  const scanningConcepts = ref(false)
   const recapText = ref('')
   const askOpen = ref(false)
   const askDraft = ref('')
   const reviewOpen = ref(false)
   const textarea = ref<HTMLTextAreaElement | null>(null)
+  let loadedChapterId: string | null = null
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   let continueController: AbortController | null = null
 
-  watch(chapter, target => {
-    flushSave()
-    if (reviewStore.active && reviewStore.active.chapterId !== (target?.id ?? '')) reviewStore.clear()
+  watch(() => chapter()?.id ?? null, (id, prevId) => {
+    if (prevId !== undefined && id !== prevId) flushSave()
+    if (reviewStore.active && reviewStore.active.chapterId !== (id ?? '')) reviewStore.clear()
     hydrate()
     recapText.value = ''
     reviewOpen.value = false
@@ -58,42 +70,99 @@ export function useChapterEditor(chapter: () => Chapter | null) {
 
   watch(chapter, target => {
     if (!target) return
-    if (!content.value && !savedContent.value && target.content) hydrate()
+    if (!content.value && !savedContent.value && target.content) {
+      hydrate()
+      return
+    }
+    // Sync external chapter updates only for fields the user has not cleared or edited locally.
+    if (title.value === savedTitle.value && target.title !== savedTitle.value) {
+      title.value = target.title
+      savedTitle.value = target.title
+    }
+    if (content.value === savedContent.value && target.content !== savedContent.value) {
+      content.value = target.content
+      savedContent.value = target.content
+    }
   })
 
   function hydrate() {
-    title.value = chapter()?.title ?? ''
-    content.value = chapter()?.content ?? ''
-    savedContent.value = content.value
+    const current = chapter()
+    loadedChapterId = current?.id ?? null
+    const nextTitle = current?.title ?? ''
+    const nextContent = current?.content ?? ''
+    title.value = nextTitle
+    savedTitle.value = nextTitle
+    content.value = nextContent
+    savedContent.value = nextContent
   }
 
   watch([title, content], () => {
+    if (title.value === savedTitle.value && content.value === savedContent.value) return
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void save(), 900)
   })
 
-  async function save() {
+  async function save(targetId: string | null = loadedChapterId) {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
     const project = projectStore.activeProject
-    const target = chapter()
-    if (!project || !target) return
-    if (title.value === target.title && content.value === target.content) return
+    const current = targetId ? project?.chapters.find(item => item.id === targetId) ?? null : chapter()
+    if (!project || !current) return
 
+    const writtenTitle = title.value.trim() || current.title
+    const writtenContent = content.value
+    if (writtenTitle === current.title && writtenContent === current.content) return
+
+    const contentChanged = writtenContent !== current.content
     saving.value = true
     try {
-      const chapters = project.chapters.map(item => item.id === target.id
+      const chapters = project.chapters.map(item => item.id === current.id
         ? {
             ...item,
-            title: title.value.trim() || item.title,
-            content: content.value,
-            status: item.status === 'outline' && content.value.trim() ? ('draft' as const) : item.status,
-            proofreadingIssuesStale: item.content !== content.value ? true : item.proofreadingIssuesStale,
+            title: writtenTitle,
+            content: writtenContent,
+            status: item.status === 'outline' && writtenContent.trim() ? ('draft' as const) : item.status,
+            proofreadingIssuesStale: contentChanged ? true : item.proofreadingIssuesStale,
             updatedAt: new Date().toISOString(),
           }
         : item)
       const saved = await projectStore.updateProject(project.id, { chapters })
-      if (saved) savedContent.value = content.value
+      if (saved && loadedChapterId === current.id) {
+        if (title.value.trim()) savedTitle.value = writtenTitle
+        savedContent.value = writtenContent
+      }
     } finally {
       saving.value = false
+    }
+    if (contentChanged && loadedChapterId === current.id && ui.autoConceptScan && !reviewStore.active) {
+      void scanConcepts()
+    }
+  }
+
+  /** Best-effort background scan; the app layer gates cost, failures stay silent. */
+  async function scanConcepts(force = false) {
+    const target = chapter()
+    if (!target || scanningConcepts.value || working.value || streaming.value) return
+    scanningConcepts.value = true
+    try {
+      const found = await actions.scanChapterConcepts(target.id, {
+        dismissedNames: conceptStore.dismissedNames,
+        force,
+      })
+      if (found.length) {
+        const added = conceptStore.addFound(found)
+        if (added > 0) {
+          toast.info(tr('Found {n} concept candidates').replace('{n}', String(added)))
+        }
+      } else if (force) {
+        toast.info(tr('No new concepts found'))
+      }
+    } catch (error: any) {
+      if (force) toast.error(error?.message || 'Concept scan failed')
+    } finally {
+      scanningConcepts.value = false
     }
   }
 
@@ -127,8 +196,12 @@ export function useChapterEditor(chapter: () => Chapter | null) {
 
   /** Finds the reviewed passage even if the draft moved while the AI ran. */
   function resolveRange(base: string, original: string, range: { start: number; end: number }) {
+    if (!original) {
+      const caret = Math.max(0, Math.min(range.start, base.length))
+      return { start: caret, end: caret }
+    }
     if (base.slice(range.start, range.end) === original) return range
-    const found = original ? base.indexOf(original) : base.length
+    const found = base.indexOf(original)
     if (found < 0) return null
     return { start: found, end: found + original.length }
   }
@@ -367,7 +440,7 @@ export function useChapterEditor(chapter: () => Chapter | null) {
     if (!value) askOpen.value = false
   })
 
-  onBeforeUnmount(() => {
+  onScopeDispose(() => {
     flushSave()
     continueController?.abort()
   })
@@ -384,6 +457,7 @@ export function useChapterEditor(chapter: () => Chapter | null) {
     working,
     humanizing,
     streaming,
+    scanningConcepts,
     recapText,
     askOpen,
     askDraft,
@@ -391,6 +465,7 @@ export function useChapterEditor(chapter: () => Chapter | null) {
     textarea,
     save,
     flushSave,
+    scanConcepts,
     syncSelection,
     syncSelectionFromOffsets,
     runSelection,

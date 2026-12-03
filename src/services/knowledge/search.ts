@@ -1,6 +1,5 @@
 import type { DocumentChunk, SearchResult } from '@/types/knowledge'
 
-// ---------- CJK detection ----------
 
 function isCJK(char: string): boolean {
   const code = char.charCodeAt(0)
@@ -33,7 +32,6 @@ function tokenizeQuery(query: string): string[] {
   const lower = query.toLowerCase()
 
   if (hasCJK(lower)) {
-    // Break CJK text into individual characters and bigrams.
     const chars: string[] = []
     for (const char of lower) {
       if (isCJK(char)) chars.push(char)
@@ -46,22 +44,17 @@ function tokenizeQuery(query: string): string[] {
     return [...terms]
   }
 
-  // Latin / mixed — word-boundary split.
   return lower.split(/\s+/).filter(w => w.length > 2)
 }
 
-// ---------- Highlight snippet ----------
 
 function extractHighlight(content: string, query: string): string {
   const lower = content.toLowerCase()
   const qLower = query.toLowerCase()
 
-  // Try exact match first.
   let matchIndex = lower.indexOf(qLower)
   if (matchIndex === -1) {
-    // Fall back to first query term.
     const firstTerm = qLower.split(/\s+/).find(w => w.length > 2) || qLower
-    // For CJK, find the first single character that appears.
     for (const char of qLower) {
       const idx = lower.indexOf(char)
       if (idx !== -1) {
@@ -79,7 +72,6 @@ function extractHighlight(content: string, query: string): string {
     (end < content.length ? '...' : '')
 }
 
-// ---------- Main search ----------
 
 export function searchChunks(chunks: DocumentChunk[], query: string, limit = 5): SearchResult[] {
   const queryLower = query.toLowerCase()
@@ -91,12 +83,10 @@ export function searchChunks(chunks: DocumentChunk[], query: string, limit = 5):
     const contentLower = chunk.content.toLowerCase()
     let score = 0
 
-    // Exact match bonus
     if (contentLower.includes(queryLower)) {
       score += 10
     }
 
-    // Keyword matching against both content and extracted keywords
     for (const word of queryWords) {
       if (contentLower.includes(word)) {
         score += 2

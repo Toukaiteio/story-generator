@@ -1,7 +1,6 @@
 import type { DocumentChunk } from '@/types/knowledge'
 import { generateId } from '@/lib/id'
 
-// ---------- Script detection ----------
 
 function isCJK(char: string): boolean {
   const code = char.charCodeAt(0)
@@ -25,7 +24,6 @@ function isCJK(char: string): boolean {
   )
 }
 
-// ---------- Token estimation ----------
 
 /**
  * Token estimate with CJK-aware weighting.
@@ -43,7 +41,6 @@ export function estimateTokens(text: string): number {
   return Math.ceil(tokens)
 }
 
-// ---------- Chunking ----------
 
 /**
  * Split text into semantically meaningful chunks using token-aware sizing.
@@ -88,7 +85,6 @@ export function chunkText(text: string, documentId: string, maxChunkSize = 1000)
   return chunks
 }
 
-// ---------- Keyword extraction ----------
 
 function extractKeywords(text: string): string[] {
   let cjkCount = 0
@@ -102,7 +98,6 @@ function extractKeywords(text: string): string[] {
     }
   }
 
-  // If at least 30 % of visible characters are CJK, use CJK extraction.
   return totalGraphic > 0 && cjkCount / totalGraphic >= 0.3
     ? extractCJKBigrams(text)
     : extractLatinKeywords(text)
@@ -110,7 +105,6 @@ function extractKeywords(text: string): string[] {
 
 /** Extract CJK keywords as individual characters and character bigrams. */
 function extractCJKBigrams(text: string): string[] {
-  // Collect only CJK characters in order.
   const chars: string[] = []
   for (const char of text) {
     if (isCJK(char)) {
@@ -122,7 +116,6 @@ function extractCJKBigrams(text: string): string[] {
   const freq = new Map<string, number>()
 
   for (let i = 0; i < chars.length; i++) {
-    // Single character
     freq.set(chars[i], (freq.get(chars[i]) || 0) + 1)
     // Bigram (two adjacent CJK characters often form a meaningful word)
     if (i + 1 < chars.length) {
@@ -163,7 +156,6 @@ function extractLatinKeywords(text: string): string[] {
     .map(([word]) => word)
 }
 
-// ---------- Chunk factory ----------
 
 function createChunk(content: string, documentId: string, index: number): DocumentChunk {
   return {

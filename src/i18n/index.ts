@@ -3,6 +3,7 @@ import { readJsonStorage } from '@/lib/storage'
 import en from './en'
 import zh from './zh'
 import zhExtra from './zh-extra'
+import zhExtra2 from './zh-extra-2'
 
 export type AppLocale = 'en' | 'zh'
 
@@ -18,6 +19,7 @@ export const messages = {
     phrases: {
       ...(zh.phrases ?? {}),
       ...zhExtra,
+      ...zhExtra2,
     },
   },
 }

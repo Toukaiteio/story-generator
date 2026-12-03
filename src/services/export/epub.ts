@@ -12,13 +12,11 @@ function escapeXml(text: string): string {
 }
 
 function textToXhtml(body: string, title: string): string {
-  // Convert plain text / markdown-ish content to basic XHTML paragraphs
   const paragraphs = body
     .split(/\n{2,}/)
     .map(p => p.trim())
     .filter(Boolean)
     .map(p => {
-      // Preserve single newlines as <br/> within a paragraph
       const lines = p.split('\n').map(line => escapeXml(line)).join('<br/>\n')
       return `    <p>${lines}</p>`
     })
@@ -237,7 +235,6 @@ export async function exportToEpub(project: StoryProject): Promise<Uint8Array> {
   // mimetype must be first and uncompressed
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' })
 
-  // META-INF/container.xml
   zip.file('META-INF/container.xml', `<?xml version="1.0" encoding="UTF-8"?>
 <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
   <rootfiles>
@@ -245,19 +242,15 @@ export async function exportToEpub(project: StoryProject): Promise<Uint8Array> {
   </rootfiles>
 </container>`)
 
-  // OEBPS/style.css
   zip.file('OEBPS/style.css', EPUB_CSS)
 
-  // OEBPS/title.xhtml
   zip.file('OEBPS/title.xhtml', buildTitlePage(project))
 
-  // OEBPS/characters.xhtml
   const hasCharacters = project.characters.length > 0
   if (hasCharacters) {
     zip.file('OEBPS/characters.xhtml', buildCharactersPage(project.characters))
   }
 
-  // Chapter files
   const chapterFiles: string[] = []
   for (let i = 0; i < project.chapters.length; i++) {
     const chapter = project.chapters[i]
@@ -269,17 +262,14 @@ export async function exportToEpub(project: StoryProject): Promise<Uint8Array> {
     zip.file(`OEBPS/${filename}`, textToXhtml(content, `Chapter ${i + 1}: ${chapter.title}`))
   }
 
-  // If no chapters with content, add a placeholder
   if (chapterFiles.length === 0) {
     const placeholder = textToXhtml('This story has no chapter content yet.', 'No Content')
     zip.file('OEBPS/no-content.xhtml', placeholder)
     chapterFiles.push('no-content.xhtml')
   }
 
-  // content.opf
   zip.file('OEBPS/content.opf', buildContentOpf(project, chapterFiles, hasCharacters))
 
-  // nav.xhtml
   zip.file('OEBPS/nav.xhtml', buildNavXhtml(project, chapterFiles, hasCharacters))
 
   return zip.generateAsync({ type: 'uint8array' })

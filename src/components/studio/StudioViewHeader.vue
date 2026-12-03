@@ -1,11 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { PanelRightOpen, Settings2 } from 'lucide-vue-next'
-import BaseDropdown from '@/components/ui/BaseDropdown.vue'
-import StudioRail from './StudioRail.vue'
+import { computed, onBeforeUnmount, watch } from 'vue'
+import StudioHeaderRow from './StudioHeaderRow.vue'
+import { injectStudioHeader } from './studioHeaderContext'
 import type { DropdownItem } from '@/components/ui/dropdown'
-import { useWorkspaceUi } from '@/app'
-import { translatePhrase } from '@/i18n'
 import type { StudioView } from './StudioRail.vue'
 
 export type { StudioView } from './StudioRail.vue'
@@ -21,46 +18,54 @@ const props = defineProps<{
 
 const emit = defineEmits<{ 'update:view': [value: StudioView] }>()
 
-const tr = translatePhrase
-const ui = useWorkspaceUi()
+const headerCtx = injectStudioHeader()
+const owner = Symbol(props.view)
+const isActive = computed(() => (headerCtx ? headerCtx.activeView.value === props.view : true))
 
-const openCopilot = () => { ui.workspaceCopilotOpen = !ui.workspaceCopilotOpen }
+watch(
+  [isActive, () => props.menuItems, () => props.menuWidth],
+  ([active, items, width]) => {
+    if (!headerCtx) return
+    if (active) headerCtx.registerMenu(owner, items, width)
+    else headerCtx.clearMenu(owner)
+  },
+  { immediate: true },
+)
 
-const overflow = computed<DropdownItem[]>(() => [
-  ...(props.menuItems?.length ? [...props.menuItems, { divider: true }] : []),
-  { heading: 'Workspace' },
-  { label: 'Show view labels', checked: ui.studioRailExpanded, action: () => { ui.studioRailExpanded = !ui.studioRailExpanded } },
-  { label: 'Copilot', icon: PanelRightOpen, checked: ui.workspaceCopilotOpen, action: openCopilot },
-  { label: 'Story settings', icon: Settings2, action: () => { ui.storyConfigOpen = true } },
-])
+onBeforeUnmount(() => {
+  headerCtx?.clearMenu(owner)
+})
 </script>
 
 <template>
-  <header class="studio-row flex h-12 shrink-0 items-center gap-2 px-3">
-    <StudioRail
-      :model-value="view"
-      :expanded="ui.studioRailExpanded"
-      @update:model-value="emit('update:view', $event)"
-      @update:expanded="ui.studioRailExpanded = $event"
-    />
-
-    <span class="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
-
-    <div class="flex min-w-0 flex-1 items-center gap-2">
+  <template v-if="headerCtx">
+    <Teleport v-if="isActive && headerCtx.titleEl.value" :to="headerCtx.titleEl.value">
       <slot name="title">
         <h1 class="truncate text-title font-semibold text-text-primary">{{ title }}</h1>
       </slot>
       <span v-if="meta" class="shrink-0 text-meta text-text-muted">{{ meta }}</span>
-    </div>
+    </Teleport>
 
-    <slot name="actions" />
+    <Teleport v-if="isActive && headerCtx.actionsEl.value" :to="headerCtx.actionsEl.value">
+      <slot name="actions" />
+    </Teleport>
+  </template>
 
-    <BaseDropdown :items="overflow" :width="menuWidth">
-      <template #trigger>
-        <div class="capsule h-9 w-9 px-0" :aria-label="tr('More actions')">
-          <span class="text-body leading-none">⋯</span>
-        </div>
-      </template>
-    </BaseDropdown>
-  </header>
+  <StudioHeaderRow
+    v-else
+    :view="view"
+    :menu-items="menuItems"
+    :menu-width="menuWidth"
+    @update:view="emit('update:view', $event)"
+  >
+    <template #title>
+      <slot name="title">
+        <h1 class="truncate text-title font-semibold text-text-primary">{{ title }}</h1>
+      </slot>
+      <span v-if="meta" class="shrink-0 text-meta text-text-muted">{{ meta }}</span>
+    </template>
+    <template #actions>
+      <slot name="actions" />
+    </template>
+  </StudioHeaderRow>
 </template>

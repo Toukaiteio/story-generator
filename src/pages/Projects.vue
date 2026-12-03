@@ -10,7 +10,6 @@ import BaseDropdown from '@/components/ui/BaseDropdown.vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import ProjectCard from '@/components/project/ProjectCard.vue'
-import NewStoryDialog from '@/components/studio/NewStoryDialog.vue'
 import { useStoryProject, parseProjectFile, type ExportFormat, type ProjectExportBinding } from '@/app'
 import { useProjectExport } from '@/composables/useProjectExport'
 
@@ -44,7 +43,6 @@ const overflowItems = computed(() => [
   { label: 'Import', icon: Upload, action: openImportDialog },
 ])
 
-const showCreateDialog = ref(false)
 const showDeleteConfirm = ref(false)
 const pendingDeleteId = ref<string | null>(null)
 const importInputRef = ref<HTMLInputElement | null>(null)
@@ -53,10 +51,6 @@ onMounted(() => {
   ui.navigateTo('projects')
   void projectStore.loadProjects()
 })
-
-function handleCreated(projectId: string) {
-  handleOpen(projectId)
-}
 
 function handleOpen(id: string) {
   projectStore.setActiveProject(id)
@@ -220,7 +214,7 @@ async function handleImportProjectFile() {
             </div>
           </template>
         </BaseDropdown>
-        <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" @click="showCreateDialog = true">
+        <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" @click="ui.commandMenu = 'new-project'">
           <Plus :size="15" />
           <span>{{ ui.text('New story') }}</span>
         </button>
@@ -235,7 +229,7 @@ async function handleImportProjectFile() {
         :description="ui.text('Describe the story you want to write and let the copilot draft the blueprint.')"
       >
         <template #action>
-          <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" @click="showCreateDialog = true">
+          <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" @click="ui.commandMenu = 'new-project'">
             <Plus :size="15" />
             <span>{{ ui.text('New story') }}</span>
           </button>
@@ -263,8 +257,6 @@ async function handleImportProjectFile() {
         </TransitionGroup>
       </div>
     </div>
-
-    <NewStoryDialog v-model="showCreateDialog" @created="handleCreated" />
 
     <input
       ref="importInputRef"

@@ -13,10 +13,26 @@ function blockText(block: Node): string {
 }
 
 /** Direct text nodes appear after select-all typing; they count as paragraphs. */
-function editorBlocks(root: HTMLElement): Node[] {
-  return Array.from(root.childNodes).filter(node =>
-    node.nodeType === Node.ELEMENT_NODE || (node.nodeType === Node.TEXT_NODE && Boolean(node.textContent)),
-  )
+export function editorBlocks(root: HTMLElement): Node[] {
+  return Array.from(root.childNodes).filter(node => {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      return (node as HTMLElement).dataset.inlineHost !== 'true'
+    }
+    return node.nodeType === Node.TEXT_NODE && Boolean(node.textContent)
+  })
+}
+
+/** Paragraph block that owns a plain-text offset, for in-flow widgets. */
+export function editorBlockAtOffset(root: HTMLElement, offset: number): Node | null {
+  const blocks = editorBlocks(root)
+  if (!blocks.length) return null
+  let remaining = Math.max(0, offset)
+  for (const block of blocks) {
+    const length = blockText(block).length
+    if (remaining <= length) return block
+    remaining -= length + 1
+  }
+  return blocks[blocks.length - 1]
 }
 
 export function readEditorText(root: HTMLElement): string {

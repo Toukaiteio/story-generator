@@ -5,9 +5,10 @@ import { useStoryProject, useWorkspaceUi } from '@/app'
 import { EXPORT_FORMATS, useProjectExport } from '@/composables/useProjectExport'
 import {
   BookOpen,
+  Bot,
   Download,
+  Focus,
   FolderClosed,
-  LayoutGrid,
   Palette,
   PenLine,
   Plus,
@@ -18,6 +19,7 @@ import {
   Shapes,
   Sparkles,
   Wand2,
+  Workflow,
 } from 'lucide-vue-next'
 import type { ExportFormat } from '@/app'
 import { translatePhrase } from '@/i18n'
@@ -61,8 +63,10 @@ const commands = computed<Command[]>(() => {
   const list: Command[] = [
     { id: 'new', label: 'New story', icon: Plus, run: () => emit('newProject') },
     { id: 'projects', label: 'All projects', icon: FolderClosed, run: () => { void router.push('/') } },
-    { id: 'board', label: 'Corkboard', hint: translatePhrase('View'), icon: LayoutGrid, run: () => command('view:board') },
+    { id: 'agent', label: 'Agent workspace', hint: translatePhrase('View'), icon: Bot, run: () => command('view:agent') },
+    { id: 'canvas', label: 'Workflow canvas', hint: translatePhrase('View'), icon: Workflow, run: () => command('view:canvas') },
     { id: 'manuscript', label: 'Manuscript', hint: translatePhrase('View'), icon: PenLine, run: () => command('view:manuscript') },
+    { id: 'focus', label: 'Focus writing', hint: translatePhrase('View'), icon: Focus, run: () => command('view:focus') },
     { id: 'story', label: 'Story bible', hint: translatePhrase('View'), icon: BookOpen, run: () => command('view:story') },
     { id: 'elements', label: 'Elements', hint: translatePhrase('View'), icon: Shapes, run: () => command('view:elements') },
     { id: 'plan-next', label: 'Plan next chapter', hint: translatePhrase('Action'), icon: Sparkles, run: () => command('plan-next') },
