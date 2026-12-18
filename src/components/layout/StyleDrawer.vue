@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
-import { Check, Download, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucide-vue-next'
+import { computed, reactive, ref, watch } from 'vue'
+import { ArrowLeft, Download, Ellipsis, Pencil, Plus, Trash2, Upload } from 'lucide-vue-next'
 import BaseDrawer from '@/components/ui/BaseDrawer.vue'
+import BaseDropdown from '@/components/ui/BaseDropdown.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import SearchField from '@/components/ui/SearchField.vue'
@@ -14,7 +15,8 @@ import {
 } from '@/app'
 import { useToast } from '@/composables/useToast'
 import { translatePhrase } from '@/i18n'
-import type { WritingStyle } from '@/types/writingStyle'
+import type { DropdownItem } from '@/components/ui/dropdown'
+import type { WritingStyle, WritingStyleSkill } from '@/types/writingStyle'
 
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
@@ -35,8 +37,17 @@ const editingId = ref<string | null>(null)
 const pendingDeleteId = ref<string | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 
-const form = reactive({ name: '', content: '' })
+const form = reactive({
+  name: '',
+  description: '',
+  content: '',
+  skill: undefined as WritingStyleSkill | undefined,
+})
 const isBuiltIn = ref(false)
+
+watch(open, value => {
+  if (!value) editorOpen.value = false
+})
 
 const counts = computed(() => countStyleLibrary(styles.styles))
 
@@ -55,7 +66,9 @@ function openCreate() {
   editingId.value = null
   isBuiltIn.value = false
   form.name = ''
+  form.description = ''
   form.content = ''
+  form.skill = undefined
   editorOpen.value = true
 }
 
@@ -63,7 +76,9 @@ function openEdit(style: WritingStyle) {
   editingId.value = style.id
   isBuiltIn.value = style.isBuiltIn
   form.name = style.name
+  form.description = style.description
   form.content = style.content
+  form.skill = style.skill
   editorOpen.value = true
 }
 
@@ -73,12 +88,16 @@ function saveStyle() {
     return
   }
   if (editingId.value) {
-    styles.updateStyle(editingId.value, { name: form.name.trim(), content: form.content })
+    styles.updateStyle(editingId.value, {
+      name: form.name.trim(),
+      description: form.description.trim(),
+      content: form.content,
+    })
     toast.success('Style updated')
   } else {
     styles.createStyle({
       name: form.name.trim(),
-      description: '',
+      description: form.description.trim(),
       content: form.content,
       source: 'manual',
       tags: [],
@@ -111,6 +130,7 @@ function confirmDelete() {
     void projectStore.updateProject(project.id, { styleId: 'default', style: '', writingStyleSnapshot: null })
   }
   styles.deleteStyle(pendingDeleteId.value)
+  if (editingId.value === pendingDeleteId.value) editorOpen.value = false
   pendingDeleteId.value = null
   toast.success('Style deleted')
 }
@@ -132,7 +152,13 @@ async function importStyle(event: Event) {
   try {
     const data = JSON.parse(await file.text())
     if (!data?.name || !data?.content) throw new Error('Invalid style file')
-    createStyleFromFile(data)
+    styles.createStyle({
+      name: `${data.name}`,
+      description: data.description || '',
+      content: data.content,
+      source: 'manual',
+      tags: Array.isArray(data.tags) ? data.tags : [],
+    })
     toast.success('Style imported')
   } catch (error: any) {
     toast.error(error?.message || 'Import failed')
@@ -141,109 +167,154 @@ async function importStyle(event: Event) {
   }
 }
 
-function createStyleFromFile(data: any) {
-  styles.createStyle({
-    name: `${data.name}`,
-    description: data.description || '',
-    content: data.content,
-    source: 'manual',
-    tags: Array.isArray(data.tags) ? data.tags : [],
-  })
+function styleSubtitle(style: WritingStyle): string {
+  return style.description?.trim()
+    || style.skill?.signature?.trim()
+    || `${style.content.length} ${tr('characters')}`
+}
+
+function styleMenu(style: WritingStyle): DropdownItem[] {
+  return [
+    { label: 'Edit', icon: Pencil, action: () => openEdit(style) },
+    { label: 'Export', icon: Download, action: () => exportStyle(style) },
+    { divider: true },
+    { label: 'Delete', icon: Trash2, danger: true, action: () => { pendingDeleteId.value = style.id } },
+  ]
 }
 </script>
 
 <template>
   <BaseDrawer v-model="open" :title="tr('Writing styles')" width="480px" flush>
-    <div class="flex h-full min-h-0 flex-col">
-      <div class="flex shrink-0 items-center gap-2 px-5 pb-2 pt-4">
+    <div v-if="!editorOpen" class="flex h-full min-h-0 flex-col">
+      <div class="flex shrink-0 items-center gap-2 px-4 pb-2 pt-3 sm:px-5 sm:pt-4">
         <SearchField v-model="search" class="flex-1" :placeholder="tr('Search styles')" />
-        <button class="app-icon-button" :aria-label="tr('Import')" @click="fileInput?.click()">
-          <Upload :size="17" />
+        <button class="app-icon-button h-8 w-8 shrink-0" :aria-label="tr('Import')" :title="tr('Import')" @click="fileInput?.click()">
+          <Upload :size="16" />
         </button>
-        <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" @click="openCreate">
-          <Plus :size="15" />
+        <button class="app-key-action h-8 gap-1 px-3 text-meta" @click="openCreate">
+          <Plus :size="14" />
           <span>{{ tr('Create') }}</span>
         </button>
         <input ref="fileInput" type="file" accept=".json" class="hidden" @change="importStyle">
       </div>
 
-      <p class="shrink-0 px-5 pb-1 text-meta text-text-muted">
+      <p class="shrink-0 px-4 pb-2 text-[11px] text-text-muted sm:px-5">
         {{ counts.builtIn }} {{ tr('built-in') }} · {{ counts.custom }} {{ tr('custom') }}
       </p>
 
-      <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-5 pb-6 pt-4">
-        <div
-          class="flex items-center gap-2 rounded-ios bg-surface-1 px-3 py-2.5 shadow-ios-pill"
-          :class="activeStyleId === 'default' ? 'ring-1 ring-inset ring-accent/40' : ''"
-        >
-          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-accent">
-            <Sparkles :size="15" />
-          </span>
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-caption font-semibold text-text-primary">{{ tr('Default') }}</p>
-            <span class="text-meta text-text-muted">{{ tr('Built-in') }}</span>
-          </div>
-          <button
-            class="capsule h-8 px-3 text-meta"
-            :class="activeStyleId === 'default' ? 'bg-surface-2 text-text-secondary' : 'bg-surface-2'"
-            @click="useStyle('default')"
+      <div class="min-h-0 flex-1 overflow-y-auto px-4 pb-6 sm:px-5">
+        <div class="divide-y divide-[var(--app-border-hairline)] overflow-hidden rounded-ios border border-[var(--app-border-faint)] bg-surface-1">
+          <div
+            class="flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-surface-2/45"
+            :class="activeStyleId === 'default' ? 'bg-accent-subtle/35' : ''"
           >
-            {{ activeStyleId === 'default' ? tr('In use') : tr('Use') }}
-          </button>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <p class="truncate text-caption font-medium text-text-primary">{{ tr('Default (No Reference)') }}</p>
+                <span class="shrink-0 text-[11px] text-text-muted">{{ tr('Built-in') }}</span>
+              </div>
+            </div>
+            <span
+              v-if="activeStyleId === 'default'"
+              class="shrink-0 px-1.5 text-[11px] font-medium text-accent"
+            >{{ tr('In use') }}</span>
+            <button
+              v-else
+              type="button"
+              class="shrink-0 rounded-full bg-surface-2/80 px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary"
+              @click="useStyle('default')"
+            >{{ tr('Apply') }}</button>
+          </div>
+
+          <div
+            v-for="style in filtered"
+            :key="style.id"
+            class="group flex items-center gap-2.5 px-3.5 py-2.5 transition-colors hover:bg-surface-2/45"
+            :class="activeStyleId === style.id ? 'bg-accent-subtle/35' : ''"
+          >
+            <button
+              type="button"
+              class="min-w-0 flex-1 text-left"
+              @click="openEdit(style)"
+            >
+              <div class="flex items-center gap-1.5">
+                <p class="truncate text-caption font-medium text-text-primary">{{ style.name }}</p>
+                <span v-if="style.source === 'ai-generated'" class="shrink-0 text-[11px] text-text-muted">AI</span>
+                <span v-else-if="style.isBuiltIn" class="shrink-0 text-[11px] text-text-muted">{{ tr('Built-in') }}</span>
+              </div>
+              <p class="truncate text-[11px] text-text-muted">{{ styleSubtitle(style) }}</p>
+            </button>
+
+            <div class="flex shrink-0 items-center gap-1">
+              <span
+                v-if="activeStyleId === style.id"
+                class="px-1.5 text-[11px] font-medium text-accent"
+              >{{ tr('In use') }}</span>
+              <button
+                v-else
+                type="button"
+                class="rounded-full bg-surface-2/80 px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary"
+                @click="useStyle(style.id)"
+              >{{ tr('Apply') }}</button>
+
+              <BaseDropdown :items="styleMenu(style)" :width="148">
+                <template #trigger>
+                  <button
+                    type="button"
+                    class="flex h-7 w-7 items-center justify-center rounded-full text-text-muted transition-opacity hover:bg-surface-2 hover:text-text-primary sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
+                    :aria-label="tr('More actions')"
+                  >
+                    <Ellipsis :size="15" />
+                  </button>
+                </template>
+              </BaseDropdown>
+            </div>
+          </div>
         </div>
 
-        <div
-          v-for="style in filtered"
-          :key="style.id"
-          class="flex items-center gap-2 rounded-ios bg-surface-1 px-3 py-2.5 shadow-ios-pill"
-          :class="activeStyleId === style.id ? 'ring-1 ring-inset ring-accent/40' : ''"
-        >
-          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-subtle text-accent">
-            <Check v-if="activeStyleId === style.id" :size="15" />
-            <Pencil v-else :size="15" />
-          </span>
-          <div class="min-w-0 flex-1">
-            <p class="truncate text-caption font-semibold text-text-primary">{{ style.name }}</p>
-            <span class="text-meta text-text-muted">{{ style.content.length }} {{ tr('characters') }}</span>
-          </div>
-          <button
-            class="capsule h-8 px-3 text-meta"
-            :class="activeStyleId === style.id ? 'bg-surface-2 text-text-secondary' : 'bg-surface-2'"
-            @click="useStyle(style.id)"
-          >
-            {{ activeStyleId === style.id ? tr('In use') : tr('Use') }}
-          </button>
-          <button class="app-icon-button" :aria-label="tr('Edit')" @click="openEdit(style)">
-            <Pencil :size="15" />
-          </button>
-          <button class="app-icon-button" :aria-label="tr('Export')" @click="exportStyle(style)">
-            <Download :size="15" />
-          </button>
-          <button class="app-icon-button app-icon-button--danger" :aria-label="tr('Delete')" @click="pendingDeleteId = style.id">
-            <Trash2 :size="15" />
-          </button>
-        </div>
-
-        <p v-if="!filtered.length" class="py-6 text-center text-caption text-text-muted">
+        <p v-if="!filtered.length" class="py-6 text-center text-meta text-text-muted">
           {{ search ? tr('No matching styles') : tr('No custom styles yet') }}
         </p>
       </div>
+    </div>
 
-      <div v-if="editorOpen" class="shrink-0 border-t border-line bg-surface-1 px-5 py-3">
-        <BaseInput v-model="form.name" class="mb-2" :placeholder="tr('Style name')" />
-        <template v-if="!isBuiltIn">
-          <textarea
-            v-model="form.content"
-            class="app-textarea h-40 resize-none text-caption leading-relaxed"
-            :placeholder="tr('Style guide')"
-          />
-        </template>
-        <div class="mt-2 flex justify-end gap-1.5">
-          <BaseButton variant="ghost" size="sm" @click="editorOpen = false">{{ tr('Cancel') }}</BaseButton>
-          <BaseButton variant="primary" size="sm" :disabled="!form.name.trim()" @click="saveStyle">
-            {{ tr(isBuiltIn ? 'Rename' : 'Save') }}
-          </BaseButton>
-        </div>
+    <div v-else class="flex h-full min-h-0 flex-col px-4 py-3 sm:px-5 sm:py-4">
+      <div class="mb-3 flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          class="inline-flex h-8 items-center gap-1 rounded-full px-2 text-meta text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary"
+          @click="editorOpen = false"
+        >
+          <ArrowLeft :size="15" />
+          <span>{{ tr('Back') }}</span>
+        </button>
+        <span class="min-w-0 flex-1 truncate text-caption font-medium text-text-primary">
+          {{ tr(editingId ? 'Edit style' : 'Create style') }}
+        </span>
+      </div>
+
+      <div class="flex min-h-0 flex-1 flex-col gap-2.5">
+        <BaseInput v-model="form.name" :placeholder="tr('Style name')" />
+        <BaseInput v-if="!isBuiltIn" v-model="form.description" :placeholder="tr('Description')" />
+        <p
+          v-if="form.skill?.signature"
+          class="rounded-ios border border-[var(--app-border-faint)] bg-surface-2/40 px-3 py-2 text-[11px] leading-relaxed text-text-secondary"
+        >
+          {{ form.skill.signature }}
+        </p>
+        <textarea
+          v-if="!isBuiltIn"
+          v-model="form.content"
+          class="app-textarea min-h-[220px] flex-1 resize-none text-caption leading-relaxed"
+          :placeholder="tr('Style guide')"
+        />
+      </div>
+
+      <div class="mt-3 flex shrink-0 justify-end gap-1.5">
+        <BaseButton variant="ghost" size="sm" @click="editorOpen = false">{{ tr('Cancel') }}</BaseButton>
+        <BaseButton variant="primary" size="sm" :disabled="!form.name.trim()" @click="saveStyle">
+          {{ tr(isBuiltIn ? 'Rename' : 'Save') }}
+        </BaseButton>
       </div>
     </div>
 

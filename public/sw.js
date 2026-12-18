@@ -1,4 +1,4 @@
-const CACHE_NAME = 'story-generator-app-v2'
+const CACHE_NAME = 'story-generator-app-v3'
 const APP_SHELL_URLS = [
   './manifest.webmanifest',
   './icon.svg',

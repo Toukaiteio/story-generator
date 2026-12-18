@@ -94,25 +94,16 @@ const errorText = computed(() =>
       </div>
       <span
         v-else-if="state === 'accepted'"
-        class="inline-flex shrink-0 items-center gap-1 text-[11px] text-text-muted"
-      >
-        <span class="h-1.5 w-1.5 rounded-full bg-success/75" />
-        <span>{{ tr('Accepted') }}</span>
-      </span>
+        class="shrink-0 text-[11px] text-success/85"
+      >{{ tr('Accepted') }}</span>
       <span
         v-else-if="state === 'declined'"
-        class="inline-flex shrink-0 items-center gap-1 text-[11px] text-text-muted"
-      >
-        <span class="h-1.5 w-1.5 rounded-full bg-text-muted/45" />
-        <span>{{ tr('Declined') }}</span>
-      </span>
+        class="shrink-0 text-[11px] text-text-muted"
+      >{{ tr('Declined') }}</span>
       <span
         v-else-if="state === 'failed'"
-        class="inline-flex shrink-0 items-center gap-1 text-[11px] text-danger"
-      >
-        <span class="h-1.5 w-1.5 rounded-full bg-danger/80" />
-        <span>{{ tr('Failed') }}</span>
-      </span>
+        class="shrink-0 text-[11px] text-danger"
+      >{{ tr('Failed') }}</span>
     </div>
 
     <p

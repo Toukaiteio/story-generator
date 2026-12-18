@@ -50,18 +50,16 @@ const activePendingId = computed(() => {
       @click="expanded = !expanded"
     >
       <AlertTriangle v-if="props.item.status === 'failed'" :size="12" class="shrink-0 text-danger" />
-      <span
-        v-else
-        class="h-1.5 w-1.5 shrink-0 rounded-full"
-        :class="props.item.status === 'accepted'
-          ? 'bg-success'
-          : props.item.status === 'declined'
-            ? 'bg-danger/60'
-            : 'bg-accent'"
-      />
 
       <span class="min-w-0 flex-1 truncate text-meta">
-        <span class="font-medium text-text-primary">{{ props.item.title }}</span>
+        <span
+          class="font-medium"
+          :class="props.item.status === 'pending'
+            ? 'text-accent'
+            : props.item.status === 'declined'
+              ? 'text-text-muted line-through'
+              : 'text-text-primary'"
+        >{{ props.item.title }}</span>
         <span v-if="props.item.subtitle" class="ml-1.5 text-text-muted">{{ props.item.subtitle }}</span>
       </span>
 

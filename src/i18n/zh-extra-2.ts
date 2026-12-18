@@ -650,4 +650,6 @@ export default {
   'Todo list': '待办清单',
   'Todo List': '待办清单',
   'Save writing style': '保存写作风格',
+  'Edit style': '编辑风格',
+  'Create style': '新建风格',
 }
