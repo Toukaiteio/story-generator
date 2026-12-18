@@ -5,13 +5,13 @@ import type { StudioView } from '@/types/studio'
 
 describe('studioHeaderContext', () => {
   it('tracks activeView reactively and guards menu cleanup by owner', () => {
-    const view = ref<StudioView>('canvas')
+    const view = ref<StudioView>('write')
     const state = createStudioHeaderState(() => view.value)
 
-    const canvasOwner = Symbol('canvas')
+    const writeOwner = Symbol('write')
     const storyOwner = Symbol('story')
 
-    state.registerMenu(canvasOwner, [{ label: 'Reset canvas', action: () => {} }], 220)
+    state.registerMenu(writeOwner, [{ label: 'Proofread', action: () => {} }], 220)
     expect(state.menuItems.value).toHaveLength(1)
     expect(state.menuWidth.value).toBe(220)
 
@@ -19,8 +19,8 @@ describe('studioHeaderContext', () => {
     expect(state.activeView.value).toBe('story')
 
     state.registerMenu(storyOwner, [{ label: 'Expand outline', action: () => {} }], 180)
-    // Late unmount of canvas must not wipe story's active menu
-    state.clearMenu(canvasOwner)
+    // Late unmount of write must not wipe story's active menu
+    state.clearMenu(writeOwner)
     expect(state.menuItems.value[0]?.label).toBe('Expand outline')
     expect(state.menuWidth.value).toBe(180)
 

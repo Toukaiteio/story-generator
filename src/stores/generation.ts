@@ -8,25 +8,19 @@ import { useProjectStore } from '@/stores/project'
 import { useProviderStore } from '@/stores/provider'
 import { providerManager } from '@/services/provider'
 import { setToolContinuationHandler } from '@/services/agent/toolContinuation'
-import { clearAgentTodoList } from '@/services/agent/todolist'
 import { getNextGenerationAction, resolveChapterIndexById, resolveNextChapterIndex } from '@/services/generation/flow'
 import type { GenerationStage, StoryProject } from '@/types/project'
 import type { ChapterAuditIssue } from '@/services/generation/types'
-import type { ChapterOutline } from '@/types/chapter'
 import type { ProviderModelRef } from '@/types/provider'
 import type { AgentType } from '@/types/agent'
-import { chatWithAssistant as chatWithAssistantWorkflow } from '@/stores/generation/chatAssistant'
-import { editChapterWithTool as editChapterWithToolWorkflow } from '@/stores/generation/chapterContentEdit'
-import { editChapterOutlineWithTool as editChapterOutlineWithToolWorkflow } from '@/stores/generation/chapterOutlineEdit'
 import {
   auditChapterWithToolWorkflow,
   proofreadChapterWithToolWorkflow,
   proofreadChapterWithToolChunkedWorkflow,
   proofreadChapterContentWithToolWorkflow,
 } from '@/stores/generation/proofreadingToolsWorkflow'
-import type { ToolContinuationRequest, GenerationError, AssistantCallbacks, ToolStatusUpdate } from '@/stores/generation/types'
+import type { ToolContinuationRequest, GenerationError } from '@/stores/generation/types'
 import { getModelContextTokens, getUsableAgentModelRef } from '@/stores/generation/helpers'
-import type { AgentTodoListState } from '@/services/agent/todolist'
 
 export type { ChapterAuditIssue } from '@/services/generation/types'
 
@@ -55,7 +49,6 @@ export const useGenerationStore = defineStore('generation', () => {
     errors.value = []
     progressMessage.value = ''
     streamContent.value = ''
-    clearAgentTodoList()
     currentStage.value = 'idle'
     currentChapterIndex.value = null
     pipeline = new StoryPipeline()
@@ -376,41 +369,6 @@ export const useGenerationStore = defineStore('generation', () => {
     activeAbortController = null
   }
 
-  async function chatWithAssistant(prompt: string, modelOverride?: ProviderModelRef | null, callbacks?: AssistantCallbacks): Promise<string> {
-    return chatWithAssistantWorkflow(prompt, modelOverride, callbacks)
-  }
-
-  async function editChapterWithTool(
-    prompt: string,
-    options: {
-      currentContent?: string
-      modelRef?: ProviderModelRef | null
-      onToolStatus?: (status: ToolStatusUpdate) => void
-      onTodoList?: (state: AgentTodoListState) => void
-      onToken?: (token: string) => void
-      onReasoningToken?: (token: string) => void
-      signal?: AbortSignal
-    } = {}
-  ): Promise<{ content: string; summary: string; toolName: string }> {
-    return editChapterWithToolWorkflow(prompt, options)
-  }
-
-  async function editChapterOutlineWithTool(
-    prompt: string,
-    options: {
-      currentTitle?: string
-      currentOutline?: ChapterOutline
-      modelRef?: ProviderModelRef | null
-      onToolStatus?: (status: ToolStatusUpdate) => void
-      onTodoList?: (state: AgentTodoListState) => void
-      onToken?: (token: string) => void
-      onReasoningToken?: (token: string) => void
-      signal?: AbortSignal
-    } = {}
-  ): Promise<{ title: string; outline: ChapterOutline; summary: string; toolName: string }> {
-    return editChapterOutlineWithToolWorkflow(prompt, options)
-  }
-
   async function auditChapterWithTool(prompt: string, projectId?: string): Promise<ChapterAuditIssue[]> {
     try {
       const modelRef = getAgentModelRef('editingAI')
@@ -512,9 +470,6 @@ export const useGenerationStore = defineStore('generation', () => {
     beginManualTask,
     updateManualTask,
     finishManualTask,
-    chatWithAssistant,
-    editChapterWithTool,
-    editChapterOutlineWithTool,
     auditChapterWithTool,
     proofreadChapterWithTool,
     proofreadChapterWithToolChunked,

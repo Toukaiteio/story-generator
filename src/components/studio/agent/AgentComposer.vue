@@ -34,8 +34,8 @@ const tr = translatePhrase
       @keydown.enter.exact.prevent="emit('send')"
     />
 
-    <div class="flex items-center gap-1.5 px-1.5 pb-1.5">
-      <div class="w-[210px] shrink-0">
+    <div class="flex items-center gap-1.5 px-2 pb-1.5">
+      <div class="min-w-0 shrink">
         <VibeModelPicker
           :model-value="props.modelValue"
           role="studioAgent"
@@ -45,16 +45,17 @@ const tr = translatePhrase
       </div>
       <button
         type="button"
-        class="flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-meta font-medium transition-colors"
+        class="flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-meta font-medium transition-colors"
         :class="props.yolo
           ? 'bg-accent text-text-inverse'
-          : 'text-text-muted hover:bg-surface-2 hover:text-text-secondary'"
-        :aria-label="tr('Auto-approve changes')"
+          : 'bg-surface-2/70 text-text-secondary hover:bg-surface-2 hover:text-text-primary'"
+        :aria-label="tr('Auto-apply changes')"
         :aria-pressed="props.yolo ? 'true' : 'false'"
-        :title="tr('Auto-approve changes')"
+        :title="tr('Auto-apply changes')"
         @click="emit('update:yolo', !props.yolo)"
       >
-        <Zap :size="12" />YOLO
+        <Zap :size="12" />
+        <span class="hidden sm:inline">{{ tr('Auto-apply') }}</span>
       </button>
       <div class="flex-1" />
       <button
@@ -82,16 +83,16 @@ const tr = translatePhrase
 
 <style scoped>
 .composer-agent {
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--app-composer-border);
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.72);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+  background: var(--app-composer-bg);
+  box-shadow: var(--app-composer-shadow);
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .composer-agent:focus-within {
-  border-color: rgba(0, 122, 255, 0.45);
-  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.08), 0 8px 24px rgba(0, 0, 0, 0.05);
+  border-color: rgb(var(--color-accent) / 0.45);
+  box-shadow: 0 0 0 3px var(--app-accent-glow), var(--app-composer-shadow);
 }
 
 .composer-agent textarea {

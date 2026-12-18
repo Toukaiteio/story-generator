@@ -41,8 +41,9 @@ const props = defineProps<{
   elements?: StoryElement[]
   chapterIndex: number
   chapterTitle?: string
+  documentKind?: 'chapter' | 'story-bible'
   placeholder?: string
-  /** Live review for the current chapter, rendered inline in the prose. */
+  /** Live review for the current document, rendered inline in the prose. */
   inlineReview?: ReviewSession | null
 }>()
 
@@ -77,7 +78,7 @@ const HISTORY_LIMIT = 100
 const inline = useInlineReview({
   root,
   busy: () => composing.value,
-  chapterNumber: () => props.chapterIndex + 1,
+  chapterNumber: () => (props.documentKind === 'story-bible' ? 0 : props.chapterIndex + 1),
   chapterTitle: () => props.chapterTitle ?? '',
   onSubmit: payload => emit('inline-request', payload),
   onAbort: () => emit('inline-abort'),
@@ -682,10 +683,13 @@ watch([activeHunkId, reviewLayout], () => {
 </script>
 
 <template>
-  <div class="relative flex min-h-0 flex-1 flex-col" :class="{ 'editor-indent': ui.autoParagraphIndent }">
+  <div
+    class="relative flex min-h-0 flex-1 flex-col"
+    :class="{ 'editor-indent': ui.autoParagraphIndent && documentKind !== 'story-bible' }"
+  >
     <div
       ref="root"
-      class="editor-surface min-h-0 w-full flex-1 overflow-y-auto bg-surface-1 px-8 py-6 text-base leading-[1.75] text-text-primary outline-none"
+      class="editor-surface min-h-0 w-full flex-1 overflow-y-auto bg-surface-1 px-4 py-4 text-base leading-[1.75] text-text-primary outline-none sm:px-8 sm:py-6"
       :contenteditable="inlineReview ? 'false' : 'true'"
       role="textbox"
       aria-multiline="true"
@@ -707,7 +711,7 @@ watch([activeHunkId, reviewLayout], () => {
 
     <span
       v-if="!modelValue.length && !inlineOpen"
-      class="editor-placeholder pointer-events-none absolute left-8 top-6 text-base leading-[1.75] text-text-muted"
+      class="editor-placeholder pointer-events-none absolute left-4 top-4 text-base leading-[1.75] text-text-muted sm:left-8 sm:top-6"
     >{{ placeholder }}</span>
 
     <Teleport to="body">

@@ -385,35 +385,53 @@ export function setManualModelLimits(
 
 function inferContextTokensForModel(providerType: ProviderType, modelId: string): number | null {
   const openaiTable: Record<string, number> = {
+    'gpt-6.3-astra': 1050000, 'gpt-6.2-astra': 1050000, 'gpt-6.2-sol': 1050000,
+    'gpt-6.1-sol': 1050000, 'gpt-6.1-terra': 1050000, 'gpt-6-luna': 1050000,
+    'gpt-6-astra': 1050000, 'gpt-6-sol': 1050000,
     'gpt-4o': 128000, 'gpt-4o-mini': 128000, 'gpt-4-turbo': 128000,
     'gpt-4': 8192, 'gpt-4-32k': 32768, 'gpt-3.5-turbo': 16385,
     'o1': 200000, 'o1-mini': 128000, 'o1-pro': 200000,
     'o3': 200000, 'o3-mini': 200000, 'o4-mini': 200000,
     'gpt-4.1': 1047576, 'gpt-4.1-mini': 1047576, 'gpt-4.1-nano': 1047576,
     'gpt-5': 1047576, 'gpt-5-mini': 1047576, 'gpt-5-nano': 1047576,
+    'text-embedding-3-small': 8192, 'text-embedding-3-large': 8192,
   }
   const anthropicTable: Record<string, number> = {
+    'claude-fable-5-2': 1000000, 'claude-fable-5-1': 1000000, 'claude-fable-5': 1000000,
+    'claude-opus-5-5': 1000000, 'claude-opus-5': 1000000,
+    'claude-sonnet-5-5': 1000000, 'claude-sonnet-5': 1000000, 'claude-haiku-5-5': 1000000,
     'claude-opus-4-20250514': 200000, 'claude-sonnet-4-20250514': 200000,
     'claude-haiku-4-20250414': 200000, 'claude-3-5-sonnet-20241022': 200000,
     'claude-3-5-haiku-20241022': 200000, 'claude-3-opus-20240229': 200000,
   }
   const id = modelId.toLowerCase()
   const googleTable: Record<string, number> = {
+    'gemini-4-carbon': 1048576, 'gemini-4-neon': 1048576, 'gemini-4-hydrogen': 1048576,
+    'gemini-4-argon': 1048576, 'gemini-3.8-flash': 1048576,
     'gemini-2.5-pro': 1048576, 'gemini-2.5-flash': 1048576,
     'gemini-2.0-flash': 1048576, 'gemini-2.0-flash-lite': 1048576,
     'gemini-1.5-pro': 2097152, 'gemini-1.5-flash': 1048576,
+    'gemini-embedding-2': 8192, 'gemini-embedding-001': 2048, 'text-embedding-004': 2048,
   }
   const table = providerType === 'openai' || providerType === 'openai-responses' ? openaiTable : providerType === 'google' ? googleTable : anthropicTable
   if (table[id]) return table[id]
+  if (id.includes('embedding')) return null
   if (providerType === 'openai' || providerType === 'openai-responses') {
+    if (id.includes('gpt-6')) return 1050000
     if (id.includes('gpt-4.1') || id.includes('gpt-5')) return 1047576
     if (id.includes('gpt-4o') || id.includes('gpt-4-turbo')) return 128000
     if (id.includes('o1') || id.includes('o3') || id.includes('o4')) return 200000
     if (id.includes('gpt-4')) return 8192
     if (id.includes('gpt-3.5')) return 16385
   }
-  if (providerType === 'anthropic' && id.includes('claude')) return 200000
-  if (providerType === 'google' && id.includes('gemini')) return 1048576
+  if (providerType === 'anthropic') {
+    if (/claude-(fable|opus|sonnet|haiku)-5(?:-|$)/.test(id)) return 1000000
+    if (id.includes('claude')) return 200000
+  }
+  if (providerType === 'google') {
+    if (id.includes('gemini-4')) return 1048576
+    if (id.includes('gemini')) return 1048576
+  }
   return null
 }
 
@@ -480,45 +498,70 @@ export function pickEmbeddingModelRef(providers: ProviderConfig[]): ProviderMode
   }
 }
 
-async function fetchProxyModelList(provider: ProviderConfig) {
-  const response = await fetch('/api/provider/list-models', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      type: provider.type,
-      apiKey: provider.apiKey || '',
-      baseUrl: provider.baseUrl,
-    }),
-  })
+function buildModelListEndpoints(type: ProviderType, baseUrl: string) {
+  const normalizedBase = baseUrl.replace(/\/+$/, '')
+  const endpoints = type === 'anthropic'
+    ? [
+        normalizedBase.endsWith('/v1') ? `${normalizedBase}/models` : `${normalizedBase}/v1/models`,
+        normalizedBase.endsWith('/v1') ? `${normalizedBase.replace(/\/v1$/, '')}/v1/models` : `${normalizedBase}/models`,
+      ]
+    : type === 'google'
+      ? [
+          `${normalizedBase}/v1beta/models`,
+          `${normalizedBase}/v1/models`,
+        ]
+      : [
+          `${normalizedBase}/models`,
+          normalizedBase.endsWith('/v1') ? `${normalizedBase.replace(/\/v1$/, '')}/v1/models` : `${normalizedBase}/v1/models`,
+        ]
 
-  const bodyText = await response.text()
-  let payload: any = null
-  try {
-    payload = bodyText ? JSON.parse(bodyText) : null
-  } catch {
-    payload = { error: bodyText }
+  return [...new Set(endpoints.filter(Boolean))]
+}
+
+async function fetchDirectModelList(provider: ProviderConfig) {
+  const baseUrl = provider.baseUrl.replace(/\/+$/, '')
+  const apiKey = provider.apiKey || ''
+  if (!baseUrl) {
+    throw new Error('Base URL is required')
   }
 
-  if (!response.ok) {
-    throw new Error(payload?.error || `${provider.name} API error: ${response.status}`)
+  const headers: Record<string, string> = {}
+  if ((provider.type === 'openai' || provider.type === 'openai-responses') && apiKey) {
+    headers.Authorization = `Bearer ${apiKey}`
+  } else if (provider.type === 'anthropic') {
+    headers['anthropic-version'] = '2023-06-01'
+    headers['anthropic-dangerous-direct-browser-access'] = 'true'
+    if (apiKey) headers['x-api-key'] = apiKey
+  } else if (provider.type === 'google' && apiKey) {
+    headers['x-goog-api-key'] = apiKey
   }
 
-  return payload
+  const endpoints = buildModelListEndpoints(provider.type, baseUrl)
+  let lastError: Error | null = null
+
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint, { method: 'GET', headers })
+      const bodyText = await response.text()
+      let payload: any = null
+      try {
+        payload = bodyText ? JSON.parse(bodyText) : null
+      } catch {
+        payload = { error: bodyText }
+      }
+
+      if (response.ok) return payload
+      lastError = new Error(payload?.error?.message || payload?.error || `${provider.name} API error: ${response.status}`)
+    } catch (error: any) {
+      lastError = error instanceof Error ? error : new Error(String(error))
+    }
+  }
+
+  throw lastError ?? new Error(`${provider.name} model sync failed`)
 }
 
 export async function requestModelList(provider: ProviderConfig) {
-  if (window.electronAPI?.provider?.listModels) {
-    const payload = await window.electronAPI?.provider?.listModels({
-      type: provider.type,
-      apiKey: provider.apiKey || '',
-      baseUrl: provider.baseUrl,
-    })
-    return normalizeFetchedModels(provider.type, payload)
-  }
-
-  const payload = await fetchProxyModelList(provider)
+  const payload = await fetchDirectModelList(provider)
   return normalizeFetchedModels(provider.type, payload)
 }
 

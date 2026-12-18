@@ -1,14 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useStoryProject, useWorkspaceUi } from '@/app'
-import AppHeader from '@/components/layout/AppHeader.vue'
 import CommandMenu from '@/components/layout/CommandMenu.vue'
 import KnowledgeDrawer from '@/components/layout/KnowledgeDrawer.vue'
 import StyleDrawer from '@/components/layout/StyleDrawer.vue'
 import ModelDrawer from '@/components/layout/ModelDrawer.vue'
 import SettingsDrawer from '@/components/layout/SettingsDrawer.vue'
-import NewStoryAgentDialog from '@/components/studio/NewStoryAgentDialog.vue'
 import ToastContainer from '@/components/ui/ToastContainer.vue'
 
 const ui = useWorkspaceUi()
@@ -31,7 +29,14 @@ function applyDrawer(name: string) {
   }
 }
 
+function handleBeforeUnload(event: BeforeUnloadEvent) {
+  if (Object.keys(ui.unsavedWorkspaceNodes).length > 0) {
+    event.preventDefault()
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
   await projectStore.loadProjects()
   applyDrawer(drawer.value)
   // Reopen the last active project straight into the workspace on a fresh
@@ -41,6 +46,10 @@ onMounted(async () => {
   }
 })
 
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
+
 watch(drawer, applyDrawer)
 
 function openProject(id: string) {
@@ -48,23 +57,14 @@ function openProject(id: string) {
   void router.push(`/workspace/${id}`)
 }
 
-function handleCreated(id: string) {
-  openProject(id)
-}
-
-function launchToProjects() {
-  void router.push('/')
+function openNewStory() {
+  projectStore.setActiveProject(null)
+  void router.push('/workspace')
 }
 </script>
 
 <template>
-  <div class="flex h-screen w-screen flex-col overflow-hidden bg-surface-0">
-    <AppHeader
-      v-if="!isWorkspace"
-      :project-id="projectId"
-      @open-home="launchToProjects"
-    />
-
+  <div class="flex h-[100dvh] w-screen flex-col overflow-hidden bg-surface-0">
     <main class="min-h-0 flex-1 overflow-hidden">
       <router-view v-slot="{ Component }">
         <Transition name="page" mode="out-in">
@@ -76,18 +76,13 @@ function launchToProjects() {
     <CommandMenu
       :project-id="projectStore.activeProject?.id ?? null"
       @open-project="openProject"
-      @new-project="ui.commandMenu = 'new-project'"
+      @new-project="openNewStory"
     />
 
     <KnowledgeDrawer v-model="ui.knowledgeOpen" />
     <StyleDrawer v-model="ui.styleOpen" />
     <ModelDrawer v-model="ui.modelsOpen" />
     <SettingsDrawer v-model="ui.settingsOpen" />
-    <NewStoryAgentDialog
-      :model-value="ui.commandMenu === 'new-project'"
-      @update:model-value="ui.commandMenu = $event ? 'new-project' : null"
-      @created="handleCreated"
-    />
 
     <ToastContainer />
   </div>

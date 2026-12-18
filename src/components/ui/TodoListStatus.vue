@@ -1,71 +1,91 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { CheckCircle2, Circle, CircleDashed, ListChecks, Lock } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { Check, ChevronDown, ChevronRight, Circle, ListChecks, Loader2, Lock } from 'lucide-vue-next'
 import { translatePhrase } from '@/i18n'
 import type { AgentTodoItem } from '@/app'
 
 const props = withDefaults(defineProps<{
   items: AgentTodoItem[]
   title?: string
-  agent?: string
-  compact?: boolean
+  live?: boolean
 }>(), {
   title: 'Todo List',
-  agent: '',
-  compact: false,
+  live: false,
 })
 
 const tr = translatePhrase
-
+const hasOpen = computed(() => props.items.some(item => item.status === 'todo' || item.status === 'in_progress'))
+const open = ref(props.live || hasOpen.value)
 const completed = computed(() => props.items.filter(item => item.status === 'done').length)
 
+watch(() => props.live, live => {
+  if (live) open.value = true
+})
+
 function statusIcon(status: AgentTodoItem['status']) {
-  if (status === 'done') return CheckCircle2
-  if (status === 'in_progress') return CircleDashed
+  if (status === 'done') return Check
+  if (status === 'in_progress') return Loader2
   if (status === 'blocked') return Lock
   return Circle
 }
 
 function itemClasses(status: AgentTodoItem['status']) {
-  if (status === 'done') return 'text-success'
+  if (status === 'done') return 'text-success/80'
   if (status === 'in_progress') return 'text-accent'
-  if (status === 'blocked') return 'text-warning'
-  return 'text-text-muted'
+  if (status === 'blocked') return 'text-warning/85'
+  return 'text-text-muted/55'
 }
 </script>
 
 <template>
-  <div v-if="items.length" class="overflow-hidden rounded-ios bg-surface-1 shadow-ios-pill">
-    <div class="flex items-center justify-between gap-3 px-4 py-3">
-      <div class="flex min-w-0 items-center gap-2">
-        <ListChecks :size="16" class="shrink-0 text-accent" />
-        <div class="min-w-0">
-          <p class="truncate text-caption font-semibold text-text-primary">{{ tr(title) }}</p>
-          <p v-if="agent && !compact" class="truncate text-meta text-text-muted">{{ agent }}</p>
-        </div>
-      </div>
-      <span class="shrink-0 rounded-full bg-surface-2 px-2.5 py-0.5 text-meta font-medium text-text-secondary">
+  <div
+    v-if="items.length"
+    class="overflow-hidden rounded-ios border border-[var(--app-border-faint)] bg-surface-2/40"
+  >
+    <button
+      type="button"
+      class="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-surface-2/60"
+      :aria-expanded="open"
+      @click="open = !open"
+    >
+      <ListChecks :size="13" class="shrink-0 text-accent" />
+      <span class="min-w-0 flex-1 truncate text-meta font-medium text-text-secondary">
+        {{ tr(title) }}
+      </span>
+      <span class="shrink-0 text-[11px] tabular-nums text-text-muted">
         {{ completed }}/{{ items.length }}
       </span>
-    </div>
+      <ChevronDown v-if="open" :size="12" class="shrink-0 text-text-muted" />
+      <ChevronRight v-else :size="12" class="shrink-0 text-text-muted" />
+    </button>
 
-    <div class="space-y-1 px-3 pb-3">
+    <div v-if="open" class="space-y-1 border-t border-[var(--app-border-hairline)] px-3 py-2">
       <div
         v-for="item in items"
         :key="item.id"
-        class="flex items-start gap-2.5 rounded-full px-2 py-1.5"
+        class="flex items-start gap-2 py-0.5"
       >
         <component
           :is="statusIcon(item.status)"
-          :size="15"
-          class="mt-0.5 shrink-0"
+          :size="12"
+          class="mt-[3px] shrink-0"
           :class="[itemClasses(item.status), item.status === 'in_progress' ? 'animate-spin' : '']"
         />
         <div class="min-w-0 flex-1">
-          <p class="text-caption leading-snug text-text-primary" :class="item.status === 'done' ? 'line-through opacity-70' : ''">
+          <p
+            class="text-meta leading-snug"
+            :class="item.status === 'done'
+              ? 'text-text-muted line-through'
+              : item.status === 'in_progress'
+                ? 'font-medium text-text-primary'
+                : 'text-text-secondary'"
+          >
             {{ item.title }}
           </p>
-          <p v-if="item.notes && !compact" class="mt-0.5 line-clamp-2 text-meta leading-relaxed text-text-muted">
+          <p
+            v-if="item.notes"
+            class="mt-0.5 text-[11px] leading-snug text-text-muted"
+          >
             {{ item.notes }}
           </p>
         </div>

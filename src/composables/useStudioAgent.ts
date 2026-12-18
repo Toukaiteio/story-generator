@@ -1,4 +1,4 @@
-import { computed, onScopeDispose, ref, watch } from 'vue'
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import type {
   StoredAgentProposal,
   StoredVibeChatMessage,
@@ -12,21 +12,25 @@ import type { StoryProject } from '@/types/project'
 import {
   applyStudioProposal,
   decodeProviderModelRef,
+  runStoryCreationAgent,
   runStudioAgentTurn,
   toChatMessages,
   toStoredMessage,
   useAgentConversations,
+  type AgentTodoItem,
   type StudioAgentQuestion,
   type StudioProposalDecision,
 } from '@/app'
 import { useStoryProject, useWorkspaceUi } from '@/app'
 import { useToast } from '@/composables/useToast'
+import { translatePhrase } from '@/i18n'
 
 export type ProposalStatus = 'pending' | 'accepted' | 'declined' | 'failed'
 
 /** A reviewable change, carried by the assistant message that proposed it. */
 export interface AgentProposalEntry {
   id: string
+  toolId?: string
   label: string
   detail: string
   before: string
@@ -60,6 +64,7 @@ export interface AgentMessage {
   toolStatuses?: ToolCallStatusItem[]
   workBlocks?: AgentWorkBlock[]
   proposals?: AgentProposalEntry[]
+  todoItems?: AgentTodoItem[]
 }
 
 export interface PendingQuestion extends StudioAgentQuestion {}
@@ -72,6 +77,7 @@ export interface ProposalLogEntry {
   after: string
   status: ProposalStatus
   at: string
+  proposal: StudioProposal
   error?: string
 }
 
@@ -81,19 +87,61 @@ const PROPOSAL_LABELS: Record<StudioProposal['kind'], string> = {
   create_chapter: 'Add chapter',
   update_chapter_plan: 'Update chapter plan',
   set_chapter_content: 'Write chapter draft',
+  edit_chapter_content: 'Edit chapter prose',
   create_element: 'Add story element',
+  update_element: 'Update story element',
+  delete_element: 'Delete story element',
   create_character: 'Add character',
+  update_character: 'Update character',
+  delete_character: 'Delete character',
+  save_writing_style: 'Save writing style',
 }
 
 function proposalDetail(proposal: StudioProposal): string {
   switch (proposal.kind) {
     case 'replace_outline': return proposal.outline
-    case 'set_bible': return Object.entries(proposal).filter(([key]) => key !== 'kind').map(([key, value]) => `${key}: ${value}`).join('\n')
+    case 'set_bible': return Object.entries(proposal).filter(([key]) => key !== 'kind').map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`).join('\n')
     case 'create_chapter': return `${proposal.title}\n${proposal.objective}`
     case 'update_chapter_plan': return `Chapter ${proposal.chapterIndex}\n${[proposal.title, proposal.objective, proposal.conflict, proposal.endingHook].filter(Boolean).join('\n')}`
     case 'set_chapter_content': return proposal.content
+    case 'edit_chapter_content': return proposal.edits.map(edit => edit.newText).join('\n\n')
     case 'create_element': return `${proposal.name} (${proposal.elementKind})\n${proposal.summary}`
+    case 'update_element': {
+      const lines = [
+        proposal.newName ? `${proposal.name} -> ${proposal.newName}` : proposal.name,
+        proposal.elementKind ? `kind: ${proposal.elementKind}` : '',
+        proposal.aliases ? `aliases: ${proposal.aliases.join(', ')}` : '',
+        proposal.state ? proposal.state.summary : '',
+      ]
+      return lines.filter(Boolean).join('\n')
+    }
+    case 'delete_element': return ''
     case 'create_character': return `${proposal.name} (${proposal.role})\n${[proposal.motivation, proposal.goals].filter(Boolean).join('\n')}`
+    case 'update_character': {
+      const lines = [
+        proposal.newName ? `${proposal.name} -> ${proposal.newName}` : proposal.name,
+        proposal.role ? `role: ${proposal.role}` : '',
+        proposal.personality ? `personality: ${proposal.personality.join(', ')}` : '',
+        proposal.appearance ? `appearance: ${proposal.appearance}` : '',
+        proposal.backstory ? `backstory: ${proposal.backstory}` : '',
+        proposal.motivation ? `motivation: ${proposal.motivation}` : '',
+        proposal.goals ? `goals: ${proposal.goals}` : '',
+        proposal.conflicts ? `conflicts: ${proposal.conflicts}` : '',
+        proposal.currentState ? `currentState: ${proposal.currentState}` : '',
+        proposal.relations ? `relations: ${proposal.relations.map(rel => `${rel.relation} -> ${rel.targetName}`).join(', ')}` : '',
+      ]
+      return lines.filter(Boolean).join('\n')
+    }
+    case 'delete_character': return ''
+    case 'save_writing_style': {
+      const lines = [
+        proposal.name,
+        proposal.description ?? '',
+        proposal.skill?.signature ? `signature: ${proposal.skill.signature}` : '',
+        proposal.content,
+      ]
+      return lines.filter(Boolean).join('\n\n')
+    }
   }
 }
 
@@ -122,6 +170,35 @@ function proposalBefore(proposal: StudioProposal, project: StoryProject | null):
     }
     case 'set_chapter_content':
       return chapterAt(project, proposal.chapterIndex)?.content ?? ''
+    case 'edit_chapter_content':
+      return proposal.edits.map(edit => edit.oldText).join('\n\n')
+    case 'save_writing_style':
+      return project.style || project.writingStyleSnapshot?.name || ''
+    case 'update_character':
+    case 'delete_character': {
+      const character = (proposal.characterId ? project.characters.find(item => item.id === proposal.characterId) : undefined)
+        ?? project.characters.find(item => item.name === proposal.name)
+      if (!character) return ''
+      return [
+        `${character.name} (${character.role})`,
+        character.motivation ? `motivation: ${character.motivation}` : '',
+        character.goals ? `goals: ${character.goals}` : '',
+        character.currentState ? `currentState: ${character.currentState}` : '',
+      ].filter(Boolean).join('\n')
+    }
+    case 'update_element':
+    case 'delete_element': {
+      const elements = project.elements ?? []
+      const element = (proposal.elementId ? elements.find(item => item.id === proposal.elementId) : undefined)
+        ?? elements.find(item => item.name === proposal.name)
+      if (!element) return ''
+      const latest = element.states[element.states.length - 1]
+      return [
+        `${element.name} (${element.kind})`,
+        element.aliases?.length ? `aliases: ${element.aliases.join(', ')}` : '',
+        latest ? latest.summary : '',
+      ].filter(Boolean).join('\n')
+    }
     default:
       return ''
   }
@@ -135,6 +212,7 @@ function toLogEntry(entry: AgentProposalEntry): ProposalLogEntry {
     after: entry.detail,
     status: entry.status,
     at: entry.at,
+    proposal: entry.proposal,
     ...(entry.error ? { error: entry.error } : {}),
   }
 }
@@ -142,6 +220,7 @@ function toLogEntry(entry: AgentProposalEntry): ProposalLogEntry {
 function toStoredProposal(entry: AgentProposalEntry): StoredAgentProposal {
   return {
     id: entry.id,
+    ...(entry.toolId ? { toolId: entry.toolId } : {}),
     kind: entry.proposal.kind,
     label: entry.label,
     detail: entry.detail,
@@ -156,6 +235,7 @@ function toStoredProposal(entry: AgentProposalEntry): StoredAgentProposal {
 function fromStoredProposal(item: StoredAgentProposal): AgentProposalEntry {
   return {
     id: item.id,
+    ...(item.toolId ? { toolId: item.toolId } : {}),
     label: item.label,
     detail: item.detail,
     before: item.before,
@@ -200,6 +280,8 @@ function fromStoredWorkBlock(block: StoredVibeChatMessageBlock): AgentWorkBlock 
  * persistent workspace sidebar and the Agent view share the same session.
  */
 const sessions = ref<VibeConversationHistoryEntry[]>([])
+const sessionsByProject = ref<Record<string, VibeConversationHistoryEntry[]>>({})
+const creationSessions = ref<VibeConversationHistoryEntry[]>([])
 const activeSessionId = ref<string | null>(null)
 const messages = ref<AgentMessage[]>([])
 const draft = ref('')
@@ -218,12 +300,20 @@ const applyingProposals = new Set<string>()
 /** The assistant message currently being written; its work artifacts live on it. */
 let activeAssistant: AgentMessage | null = null
 let loadingSessions = false
+let handoffProjectId: string | null = null
+let pendingSelectSessionId: string | null = null
+let pendingDraftSession = false
+let activeScopes = 0
+let projectWatcherBound = false
+let legacyCreationMigrated = false
 
 /** Test hook: clears the shared transcript state between cases. */
 export function resetStudioAgentState() {
   controller?.abort()
   controller = null
   sessions.value = []
+  sessionsByProject.value = {}
+  creationSessions.value = []
   activeSessionId.value = null
   messages.value = []
   draft.value = ''
@@ -238,16 +328,27 @@ export function resetStudioAgentState() {
   applyingProposals.clear()
   activeAssistant = null
   loadingSessions = false
+  handoffProjectId = null
+  pendingSelectSessionId = null
+  pendingDraftSession = false
+  activeScopes = 0
+  projectWatcherBound = false
+  legacyCreationMigrated = false
 }
 
 export function useStudioAgent() {
+  const tr = translatePhrase
   const projectStore = useStoryProject()
   const ui = useWorkspaceUi()
   const conversations = useAgentConversations()
+  const creationConversations = useAgentConversations({ scopeKey: 'story-creation', global: true })
   const toast = useToast()
 
+  activeScopes += 1
   const project = computed(() => projectStore.activeProject)
-  const canSend = computed(() => !busy.value && Boolean(draft.value.trim()) && Boolean(project.value))
+  const activeConversations = () => project.value ? conversations : creationConversations
+  const canSend = computed(() => !busy.value && !pendingQuestion.value && Boolean(draft.value.trim()))
+  const fallbackLanguage = tr('English') === 'English' ? 'English' : '中文'
   /** Encoded model ref shown in the composer; stored alongside other UI prefs. */
   const modelValue = computed({
     get: () => ui.vibeModelRef,
@@ -296,22 +397,112 @@ export function useStudioAgent() {
         ? message.workBlocks.map(fromStoredWorkBlock).filter((block): block is AgentWorkBlock => Boolean(block))
         : undefined,
       proposals: message.proposals?.length ? message.proposals.map(fromStoredProposal) : undefined,
+      todoItems: message.todoItems?.length ? message.todoItems : undefined,
     }
   }
 
+  function findCreatedProjectFromMessages(stored: StoredVibeChatMessage[]): StoryProject | null {
+    const list = projectStore.projects ?? []
+    if (!list.length) return null
+    const completedCreation = stored.some(msg =>
+      msg.toolStatuses?.some(tool => tool.name === 'create_story' && tool.status === 'success'),
+    )
+    if (!completedCreation) return null
+    const assistantText = stored
+      .filter(msg => msg.role === 'assistant')
+      .map(msg => msg.content)
+      .join('\n')
+    const matched = list.find(item =>
+      item.name
+      && (assistantText.includes(`《${item.name}》`)
+        || assistantText.includes(`"${item.name}"`)
+        || assistantText.includes(`「${item.name}」`)),
+    )
+    if (matched) return matched
+    return list.length === 1 ? list[0] : null
+  }
+
+  async function migrateLegacyCreationSessions() {
+    if (legacyCreationMigrated) return
+    try {
+      const legacyEntries = await creationConversations.listHistory()
+      if (!legacyEntries.length) {
+        legacyCreationMigrated = true
+        return
+      }
+      if (!projectStore.projects?.length) return
+      legacyCreationMigrated = true
+      for (const entry of legacyEntries) {
+        if (!entry.messageCount) continue
+        const stored = await creationConversations.loadConversation(entry.storageKey)
+        const target = findCreatedProjectFromMessages(stored)
+        if (!target) continue
+        await conversations.adoptSession(
+          target.id,
+          target.directoryPath,
+          entry.topic || target.name,
+          stored,
+        )
+        await creationConversations.deleteSession(entry.id).catch(() => false)
+      }
+    } catch {
+      // Keep startup resilient if legacy migration cannot inspect storage.
+    }
+  }
+
+  function syncActiveBucket() {
+    if (project.value) {
+      sessionsByProject.value = { ...sessionsByProject.value, [project.value.id]: sessions.value }
+    } else {
+      creationSessions.value = sessions.value
+    }
+  }
+
+  async function loadAllProjectSessions() {
+    const list = projectStore.projects ?? []
+    const [creationList, ...projectLists] = await Promise.all([
+      creationConversations.listHistory().catch(() => [] as VibeConversationHistoryEntry[]),
+      ...list.map(item =>
+        conversations.listHistoryFor(item.id, item.directoryPath).catch(() => [] as VibeConversationHistoryEntry[]),
+      ),
+    ])
+    creationSessions.value = creationList
+    const next: Record<string, VibeConversationHistoryEntry[]> = {}
+    list.forEach((item, index) => {
+      next[item.id] = projectLists[index] ?? []
+    })
+    sessionsByProject.value = next
+  }
+
   async function loadSessions() {
-    if (!project.value || loadingSessions) return
+    if (loadingSessions) return
     loadingSessions = true
     try {
-      sessions.value = await conversations.listHistory()
-      if (!sessions.value.length) {
-        await conversations.createSession()
-        sessions.value = await conversations.listHistory()
+      await migrateLegacyCreationSessions()
+      const store = activeConversations()
+      sessions.value = await store.listHistory()
+      const preferred = pendingSelectSessionId
+      pendingSelectSessionId = null
+      const startDraft = pendingDraftSession
+      pendingDraftSession = false
+      if (startDraft) {
+        activeSessionId.value = null
+      } else if (!project.value) {
+        if (preferred && sessions.value.some(item => item.id === preferred)) {
+          activeSessionId.value = preferred
+        } else {
+          activeSessionId.value = null
+        }
+      } else {
+        if (preferred && sessions.value.some(item => item.id === preferred)) {
+          activeSessionId.value = preferred
+        } else if (!activeSessionId.value || !sessions.value.some(item => item.id === activeSessionId.value)) {
+          activeSessionId.value = sessions.value[0]?.id ?? null
+        }
       }
-      if (!activeSessionId.value || !sessions.value.some(item => item.id === activeSessionId.value)) {
-        activeSessionId.value = sessions.value[0]?.id ?? null
-      }
+      syncActiveBucket()
       await loadActiveConversation(activeSessionId.value)
+      void loadAllProjectSessions()
     } finally {
       loadingSessions = false
     }
@@ -331,7 +522,7 @@ export function useStudioAgent() {
       }
       return
     }
-    const stored = await conversations.loadConversation(entry.storageKey)
+    const stored = await activeConversations().loadConversation(entry.storageKey)
     if (id !== activeSessionId.value || busy.value) return
     messages.value = stored.map(toAgentMessage)
     proposalLog.value = messages.value.flatMap(message => (message.proposals ?? []).map(toLogEntry))
@@ -339,28 +530,36 @@ export function useStudioAgent() {
 
   async function ensureSession() {
     if (activeSessionId.value && sessions.value.some(item => item.id === activeSessionId.value)) return
-    sessions.value = await conversations.listHistory()
-    if (!sessions.value.length) await conversations.createSession()
-    sessions.value = await conversations.listHistory()
-    if (!activeSessionId.value || !sessions.value.some(item => item.id === activeSessionId.value)) {
-      activeSessionId.value = sessions.value[0]?.id ?? null
-    }
+    const store = activeConversations()
+    const created = await store.createSession()
+    activeSessionId.value = created.id
+    const list = await store.listHistory()
+    sessions.value = list.some(item => item.id === created.id) ? list : [created, ...list]
+    syncActiveBucket()
   }
 
-  async function saveActive() {
-    if (!messages.value.length) return
-    await ensureSession()
-    const entry = sessions.value.find(item => item.id === activeSessionId.value)
-    if (!entry) return
-    const stored: StoredVibeChatMessage[] = messages.value
+  function serializeMessages(): StoredVibeChatMessage[] {
+    return messages.value
       .filter(message => !message.pending)
       .map(message => toStoredMessage(message.role, message.content, message.reasoning, {
         toolStatuses: message.toolStatuses,
         workBlocks: message.workBlocks?.map(toStoredWorkBlock),
         proposals: (message.proposals ?? []).map(toStoredProposal),
+        todoItems: message.todoItems,
       }))
-    await conversations.saveConversation(entry.storageKey, stored)
-    await conversations.renameSession(entry.id, deriveTopic(messages.value), messages.value.length)
+  }
+
+  async function saveActive() {
+    if (!messages.value.length) return
+    await ensureSession()
+    const store = activeConversations()
+    const entry = sessions.value.find(item => item.id === activeSessionId.value)
+    if (!entry) return
+    const stored = serializeMessages()
+    await store.saveConversation(entry.storageKey, stored)
+    await store.renameSession(entry.id, deriveTopic(messages.value), messages.value.length)
+    sessions.value = await store.listHistory()
+    syncActiveBucket()
   }
 
   function deriveTopic(list: AgentMessage[]): string {
@@ -379,9 +578,7 @@ export function useStudioAgent() {
   async function newSession() {
     if (busy.value) return
     await saveActive()
-    const created = await conversations.createSession()
-    activeSessionId.value = created.id
-    sessions.value = await conversations.listHistory()
+    activeSessionId.value = null
     messages.value = []
     proposalLog.value = []
     resetRunState()
@@ -390,13 +587,64 @@ export function useStudioAgent() {
   async function removeSession(id: string) {
     if (busy.value) return
     if (activeSessionId.value !== id) await saveActive()
-    await conversations.deleteSession(id)
-    sessions.value = await conversations.listHistory()
+    const store = activeConversations()
+    await store.deleteSession(id)
+    sessions.value = await store.listHistory()
+    syncActiveBucket()
     if (activeSessionId.value === id) {
       activeSessionId.value = sessions.value[0]?.id ?? null
       proposalLog.value = []
       await loadActiveConversation(activeSessionId.value)
     }
+  }
+
+  async function selectProjectSession(targetProjectId: string | null, sessionId: string) {
+    if (busy.value) return
+    if (targetProjectId === (project.value?.id ?? null)) {
+      await selectSession(sessionId)
+      return
+    }
+    await saveActive()
+    pendingSelectSessionId = sessionId
+    projectStore.setActiveProject(targetProjectId)
+  }
+
+  async function newProjectSession(targetProjectId: string | null) {
+    if (busy.value) return
+    if (targetProjectId === (project.value?.id ?? null)) {
+      await newSession()
+      return
+    }
+    await saveActive()
+    if (!targetProjectId) {
+      pendingSelectSessionId = null
+      pendingDraftSession = true
+      projectStore.setActiveProject(null)
+      return
+    }
+    const target = (projectStore.projects ?? []).find(item => item.id === targetProjectId)
+    if (!target) return
+    pendingSelectSessionId = null
+    pendingDraftSession = true
+    projectStore.setActiveProject(target.id)
+  }
+
+  async function removeProjectSession(targetProjectId: string | null, sessionId: string) {
+    if (busy.value) return
+    if (targetProjectId === (project.value?.id ?? null)) {
+      await removeSession(sessionId)
+      return
+    }
+    if (!targetProjectId) {
+      await creationConversations.deleteSession(sessionId)
+      creationSessions.value = await creationConversations.listHistory()
+      return
+    }
+    const target = (projectStore.projects ?? []).find(item => item.id === targetProjectId)
+    if (!target) return
+    await conversations.deleteSessionFor(target.id, target.directoryPath, sessionId)
+    const list = await conversations.listHistoryFor(target.id, target.directoryPath)
+    sessionsByProject.value = { ...sessionsByProject.value, [target.id]: list }
   }
 
   function workBlocksOf(target: AgentMessage): AgentWorkBlock[] {
@@ -480,18 +728,19 @@ export function useStudioAgent() {
     return { accepted: false, error }
   }
 
-  function proposeChange(proposal: StudioProposal): Promise<StudioProposalDecision> {
+  function proposeChange(proposal: StudioProposal, toolId?: string): Promise<StudioProposalDecision> {
     const id = `proposal-${++toolCounter}`
     const auto = yoloMode.value
-    const entry: AgentProposalEntry = {
+    const entry = reactive<AgentProposalEntry>({
       id,
+      ...(toolId ? { toolId } : {}),
       label: PROPOSAL_LABELS[proposal.kind],
       detail: proposalDetail(proposal),
       before: proposalBefore(proposal, project.value),
       status: 'pending',
       at: new Date().toISOString(),
       proposal,
-    }
+    })
     const target = activeAssistant
     if (target) (target.proposals ?? (target.proposals = [])).push(entry)
     proposalLog.value = [...proposalLog.value, toLogEntry(entry)]
@@ -550,9 +799,9 @@ export function useStudioAgent() {
     }
   }
 
-  async function send() {
+  async function send(onCreated?: (projectId: string) => void) {
     const prompt = draft.value.trim()
-    if (!prompt || !project.value || busy.value) return
+    if (!prompt || busy.value || pendingQuestion.value) return
     draft.value = ''
     const currentProject = project.value
     const history = toChatMessages(messages.value.map(message => ({
@@ -586,40 +835,75 @@ export function useStudioAgent() {
     const assistant = messages.value[messages.value.length - 1]
     activeAssistant = assistant
     controller = new AbortController()
+    await saveActive()
 
     let resultReasoning = ''
+    let createdProject: StoryProject | null = null
     try {
-      const result = await runStudioAgentTurn({
-        prompt,
-        history,
-        project: currentProject,
-        getProject: () => project.value,
-        modelRef: decodeProviderModelRef(ui.vibeModelRef),
-        autoApprove: yoloMode.value,
-        signal: controller.signal,
-        onToken: token => {
-          streaming.value += token
-          closeThinkingBlock()
-        },
-        onReasoningToken: token => {
-          reasoning.value += token
-          const block = openThinkingBlock()
-          if (block) block.text = (block.text ?? '') + token
-        },
-        onToolStatus,
-        onQuestion: askQuestion,
-        onProposal: proposeChange,
-      })
-      assistant.content = result.content.trim() || streaming.value.trim() || '(no response)'
-      resultReasoning = result.messages
-        .filter(message => message.role === 'assistant')
-        .map(message => message.reasoning_content ?? '')
-        .filter(Boolean)
-        .join('\n')
+      if (currentProject) {
+        const result = await runStudioAgentTurn({
+          prompt,
+          history,
+          project: currentProject,
+          getProject: () => project.value,
+          modelRef: decodeProviderModelRef(ui.vibeModelRef),
+          autoApprove: yoloMode.value,
+          signal: controller.signal,
+          onToken: token => {
+            streaming.value += token
+            closeThinkingBlock()
+          },
+          onReasoningToken: token => {
+            reasoning.value += token
+            const block = openThinkingBlock()
+            if (block) block.text = (block.text ?? '') + token
+          },
+          onToolStatus,
+          onTodoList: items => { assistant.todoItems = items },
+          onQuestion: askQuestion,
+          onProposal: proposeChange,
+        })
+        if (result.todoItems?.length) assistant.todoItems = result.todoItems
+        assistant.content = result.content.trim() || streaming.value.trim() || '(no response)'
+        resultReasoning = result.messages
+          .filter(message => message.role === 'assistant')
+          .map(message => message.reasoning_content ?? '')
+          .filter(Boolean)
+          .join('\n')
+      } else {
+        const result = await runStoryCreationAgent({
+          prompt,
+          history,
+          language: fallbackLanguage,
+          format: 'plaintext',
+          modelRef: decodeProviderModelRef(ui.vibeModelRef),
+          signal: controller.signal,
+          onToken: token => {
+            streaming.value += token
+            closeThinkingBlock()
+          },
+          onReasoningToken: token => {
+            reasoning.value += token
+            const block = openThinkingBlock()
+            if (block) block.text = (block.text ?? '') + token
+          },
+          onToolStatus,
+          onQuestion: askQuestion,
+        })
+        assistant.content = result.content.trim() || streaming.value.trim() || tr('Your story is ready.')
+        createdProject = result.project
+      }
     } catch (error: any) {
-      if (error?.name !== 'AbortError') toast.error(error?.message || 'Agent failed')
+      if (error?.name === 'AbortError' && assistant.todoItems?.some(item => item.status === 'in_progress')) {
+        assistant.todoItems = assistant.todoItems.map(item =>
+          item.status === 'in_progress' ? { ...item, status: 'blocked' } : item,
+        )
+      }
+      if (error?.name !== 'AbortError') toast.error(error?.message || (currentProject ? 'Agent failed' : 'Creation failed'))
       assistant.content = streaming.value.trim()
-        || (error?.name === 'AbortError' ? 'Stopped.' : 'The agent could not finish this turn.')
+        || (error?.name === 'AbortError'
+          ? 'Stopped.'
+          : (currentProject ? 'The agent could not finish this turn.' : 'The agent could not finish creating this story.'))
     } finally {
       closeThinkingBlock()
       const finalReasoning = (reasoning.value.trim() || resultReasoning).trim()
@@ -633,7 +917,35 @@ export function useStudioAgent() {
       startedAt.value = null
       controller = null
       resetRunState()
-      await saveActive()
+
+      if (createdProject) {
+        const topic = deriveTopic(messages.value) || createdProject.name
+        let adoptedId: string | null = null
+        try {
+          const adopted = await conversations.adoptSession(
+            createdProject.id,
+            createdProject.directoryPath,
+            topic,
+            serializeMessages(),
+          )
+          adoptedId = adopted.id
+          if (activeSessionId.value) {
+            await creationConversations.deleteSession(activeSessionId.value).catch(() => false)
+          }
+        } catch {
+          // Even if adopting history fails, still switch into the newly created project.
+        }
+        handoffProjectId = createdProject.id
+        if (adoptedId) activeSessionId.value = adoptedId
+        projectStore.setActiveProject(createdProject.id)
+        sessions.value = await conversations.listHistory().catch(() => [])
+        syncActiveBucket()
+        void loadAllProjectSessions()
+        toast.success(tr('Story created'))
+        onCreated?.(createdProject.id)
+      } else {
+        await saveActive()
+      }
     }
   }
 
@@ -641,21 +953,38 @@ export function useStudioAgent() {
     controller?.abort()
   }
 
-  watch(() => project.value?.id, () => {
-    if (busy.value) controller?.abort()
-    activeSessionId.value = null
-    messages.value = []
-    proposalLog.value = []
-    void loadSessions()
-  }, { immediate: true })
+  if (!projectWatcherBound) {
+    projectWatcherBound = true
+    watch(() => projectStore.projects?.length, len => {
+      if (len && !legacyCreationMigrated) void migrateLegacyCreationSessions()
+      if (len) void loadAllProjectSessions()
+    })
+    watch(() => project.value?.id, id => {
+      if (id && id === handoffProjectId) {
+        handoffProjectId = null
+        return
+      }
+      if (busy.value) controller?.abort()
+      activeSessionId.value = null
+      messages.value = []
+      proposalLog.value = []
+      void loadSessions()
+    }, { immediate: true })
+  }
 
   onScopeDispose(() => {
-    controller?.abort()
-    void saveActive()
+    activeScopes = Math.max(0, activeScopes - 1)
+    if (activeScopes === 0) {
+      projectWatcherBound = false
+      controller?.abort()
+      void saveActive()
+    }
   })
 
   return {
     sessions,
+    sessionsByProject,
+    creationSessions,
     activeSessionId,
     messages,
     draft,
@@ -669,9 +998,13 @@ export function useStudioAgent() {
     modelValue,
     yoloMode,
     loadSessions,
+    loadAllProjectSessions,
     selectSession,
     newSession,
     removeSession,
+    selectProjectSession,
+    newProjectSession,
+    removeProjectSession,
     answerQuestion,
     skipQuestion,
     decideProposal,

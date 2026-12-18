@@ -3,9 +3,9 @@ import { computed, onBeforeUnmount, watch } from 'vue'
 import StudioHeaderRow from './StudioHeaderRow.vue'
 import { injectStudioHeader } from './studioHeaderContext'
 import type { DropdownItem } from '@/components/ui/dropdown'
-import type { StudioView } from './StudioRail.vue'
+import type { StudioView } from '@/types/studio'
 
-export type { StudioView } from './StudioRail.vue'
+export type { StudioView } from '@/types/studio'
 
 const props = defineProps<{
   view: StudioView
@@ -41,9 +41,9 @@ onBeforeUnmount(() => {
   <template v-if="headerCtx">
     <Teleport v-if="isActive && headerCtx.titleEl.value" :to="headerCtx.titleEl.value">
       <slot name="title">
-        <h1 class="truncate text-title font-semibold text-text-primary">{{ title }}</h1>
+        <h1 v-if="title" class="truncate text-title font-semibold text-text-primary">{{ title }}</h1>
       </slot>
-      <span v-if="meta" class="shrink-0 text-meta text-text-muted">{{ meta }}</span>
+      <span v-if="meta" class="hidden shrink-0 text-meta text-text-muted sm:inline">{{ meta }}</span>
     </Teleport>
 
     <Teleport v-if="isActive && headerCtx.actionsEl.value" :to="headerCtx.actionsEl.value">
@@ -60,9 +60,9 @@ onBeforeUnmount(() => {
   >
     <template #title>
       <slot name="title">
-        <h1 class="truncate text-title font-semibold text-text-primary">{{ title }}</h1>
+        <h1 v-if="title" class="truncate text-title font-semibold text-text-primary">{{ title }}</h1>
       </slot>
-      <span v-if="meta" class="shrink-0 text-meta text-text-muted">{{ meta }}</span>
+      <span v-if="meta" class="hidden shrink-0 text-meta text-text-muted sm:inline">{{ meta }}</span>
     </template>
     <template #actions>
       <slot name="actions" />

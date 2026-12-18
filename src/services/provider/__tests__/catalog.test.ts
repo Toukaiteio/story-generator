@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inferModelConfig, normalizeFetchedModels, normalizeInputTypes } from '../catalog'
+import { formatTokenLimit, inferModelConfig, normalizeFetchedModels, normalizeInputTypes } from '../catalog'
 import { mergeRefreshedModels } from '@/stores/providerHelpers'
 
 describe('normalizeFetchedModels', () => {
@@ -36,6 +36,20 @@ describe('normalizeInputTypes', () => {
     expect(normalizeInputTypes(['text', 'image', 'hologram'])).toEqual(['text', 'image'])
     expect(normalizeInputTypes('image, audio')).toEqual(['image', 'audio'])
     expect(normalizeInputTypes(null)).toEqual(['text'])
+  })
+})
+
+describe('formatTokenLimit', () => {
+  it('formats decimal and binary token limits', () => {
+    expect(formatTokenLimit(8192)).toBe('8K')
+    expect(formatTokenLimit(32768)).toBe('32K')
+    expect(formatTokenLimit(131072)).toBe('128K')
+    expect(formatTokenLimit(128000)).toBe('128K')
+    expect(formatTokenLimit(256000)).toBe('256K')
+    expect(formatTokenLimit(1048576)).toBe('1M')
+    expect(formatTokenLimit(1050000)).toBe('1.05M')
+    expect(formatTokenLimit(0)).toBe('—')
+    expect(formatTokenLimit(null)).toBe('—')
   })
 })
 

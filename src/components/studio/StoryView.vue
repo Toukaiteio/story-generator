@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Eye, FolderDown, Save, Sparkles, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Eye, FolderDown, Sparkles, X } from 'lucide-vue-next'
+import BaseDropdown from '@/components/ui/BaseDropdown.vue'
+import EnhancedEditor from './EnhancedEditor.vue'
 import StudioViewHeader from './StudioViewHeader.vue'
 import { useStoryProject, useStudioActions, countWords, elementContextCapsules } from '@/app'
+import { useChapterInlineSession } from '@/composables/useChapterInlineSession'
+import { useChapterReviewCommit } from '@/composables/useChapterReviewCommit'
+import { useChapterReview } from '@/stores/chapterReview'
 import { useToast } from '@/composables/useToast'
 import { EXPORT_FORMATS, useProjectExport } from '@/composables/useProjectExport'
 import { translatePhrase } from '@/i18n'
@@ -13,14 +18,18 @@ const props = defineProps<{ projectId?: string | null; inert?: boolean }>()
 const emit = defineEmits<{
   openChapter: [chapterId: string]
   openCharacter: [characterId: string]
+  openElement: [elementId: string]
   switchView: [view: StudioView]
 }>()
 
 const tr = translatePhrase
 const projectStore = useStoryProject()
 const actions = useStudioActions()
+const reviewStore = useChapterReview()
 const toast = useToast()
 const { exportFormat } = useProjectExport()
+
+const STORY_BIBLE_REVIEW_ID = 'story-bible'
 
 const project = computed(() =>
   props.projectId ? projectStore.getProjectById(props.projectId) : projectStore.activeProject,
@@ -30,19 +39,47 @@ const savedOutline = ref('')
 const expanding = ref(false)
 const savingOutline = ref(false)
 const panel = ref<'cast' | 'context' | 'chapters' | null>(null)
-const outlineHeight = ref('320px')
-const outlineEl = ref<HTMLTextAreaElement | null>(null)
+const editorComponent = ref<InstanceType<typeof EnhancedEditor> | null>(null)
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 
-function syncOutlineHeight() {
-  const el = outlineEl.value
-  if (!el) return
-  el.style.height = 'auto'
-  const height = Math.max(280, Math.min(560, el.scrollHeight))
-  el.style.height = `${height}px`
-  el.style.overflowY = el.scrollHeight > height ? 'auto' : 'hidden'
-  outlineHeight.value = `${height}px`
+const inlineReview = computed(() => reviewStore.reviewFor(STORY_BIBLE_REVIEW_ID))
+const committing = useChapterReviewCommit({
+  chapterId: () => STORY_BIBLE_REVIEW_ID,
+  content: outline,
+})
+
+function proposeReview(
+  label: string,
+  original: string,
+  revised: string,
+  range: { start: number; end: number },
+  opts?: { base?: string; inline?: boolean },
+): boolean {
+  return reviewStore.propose({
+    chapterId: STORY_BIBLE_REVIEW_ID,
+    label,
+    base: opts?.base ?? outline.value,
+    original,
+    revised,
+    start: range.start,
+    end: range.end,
+    inline: opts?.inline ?? true,
+  })
 }
+
+const inlineSession = useChapterInlineSession({
+  targetId: () => (project.value ? STORY_BIBLE_REVIEW_ID : null),
+  title: () => project.value?.name || tr('Story bible'),
+  content: () => outline.value,
+  proposeReview,
+  editorRef: () => editorComponent.value,
+  onError: message => toast.error(message),
+})
+
+watch(() => project.value?.id, () => {
+  inlineSession.abort()
+  if (reviewStore.reviewFor(STORY_BIBLE_REVIEW_ID)) reviewStore.clear()
+})
 
 watch(project, value => {
   outline.value = value?.outline ?? ''
@@ -52,10 +89,7 @@ watch(project, value => {
 watch(outline, () => {
   if (saveTimer) clearTimeout(saveTimer)
   saveTimer = setTimeout(() => void saveOutline(), 900)
-  nextTick(syncOutlineHeight)
 })
-
-watch(() => project.value?.id, () => nextTick(syncOutlineHeight))
 
 async function saveOutline() {
   if (!project.value || outline.value === project.value.outline) return
@@ -137,17 +171,30 @@ const headerActions = computed<DropdownItem[]>(() => [
   })),
 ])
 
-// The measured height can go stale when fonts or layout settle after mount,
-// which would clip the blueprint behind overflow:hidden until an edit.
-onMounted(() => {
-  nextTick(syncOutlineHeight)
-  document.fonts?.ready.then(syncOutlineHeight)
-  window.addEventListener('resize', syncOutlineHeight)
-})
+function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || props.inert) return
+  if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return
+  const key = event.key.toLowerCase()
+  if (key === 's') {
+    event.preventDefault()
+    void saveOutline()
+    return
+  }
+  if (key === 'i') {
+    const target = event.target as HTMLElement | null
+    if (target?.closest('input, textarea, [contenteditable="true"]')) return
+    if (inlineReview.value || !editorComponent.value) return
+    event.preventDefault()
+    editorComponent.value.openInline()
+  }
+}
+
+onMounted(() => document.addEventListener('keydown', onKeydown))
 
 onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer)
-  window.removeEventListener('resize', syncOutlineHeight)
+  document.removeEventListener('keydown', onKeydown)
+  inlineSession.abort()
   void saveOutline()
 })
 </script>
@@ -156,20 +203,32 @@ onBeforeUnmount(() => {
   <div v-if="project" class="flex h-full min-h-0 flex-col" :inert="inert">
     <StudioViewHeader
       view="story"
-      :title="project.name"
+      :title="`${project.name} · ${tr('Story bible')}`"
       :meta="`${outlineWords} ${tr('words')} · ${savingOutline ? tr('Saving') : outlineDirty ? tr('Unsaved') : tr('Saved')}`"
       :menu-items="headerActions"
       @update:view="emit('switchView', $event)"
     >
       <template #actions>
-        <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" :disabled="savingOutline || !outlineDirty" @click="saveOutline">
-          <Save :size="15" />
-          <span>{{ tr('Save') }}</span>
-        </button>
+        <BaseDropdown
+          :items="EXPORT_FORMATS.map(format => ({
+            label: format.label,
+            icon: FolderDown,
+            disabled: !project,
+            action: () => { if (project) void exportFormat(project, format.id) },
+          }))"
+          :width="180"
+        >
+          <template #trigger>
+            <div class="capsule h-8 min-h-8 gap-1.5 bg-surface-2 px-3 text-meta">
+              <FolderDown :size="14" />
+              <span class="hidden sm:inline">{{ tr('Export') }}</span>
+            </div>
+          </template>
+        </BaseDropdown>
       </template>
     </StudioViewHeader>
 
-    <div class="relative min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-4">
+    <div class="relative flex min-h-0 flex-1 flex-col md:px-4 md:pb-4 md:pt-3">
       <div
         v-if="panel"
         class="absolute right-4 top-3 z-30 w-[min(360px,calc(100%-2rem))] rounded-ios border border-line bg-surface-1 p-3 shadow-ios-lg"
@@ -221,15 +280,24 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <textarea
-        ref="outlineEl"
+      <EnhancedEditor
+        ref="editorComponent"
         v-model="outline"
-        class="w-full resize-none bg-surface-1 px-6 py-5 text-base leading-[1.75] text-text-primary outline-none placeholder:text-text-muted"
-        :style="{ height: outlineHeight }"
-        :placeholder="tr('Write the story blueprint. The copilot expands it on request.')"
+        document-kind="story-bible"
+        :elements="project.elements"
+        :chapter-index="Math.max(0, chapters.length - 1)"
+        :chapter-title="project.name"
+        :placeholder="tr('Write the story blueprint, or press Ctrl+I to generate or edit.')"
+        :inline-review="inlineReview"
+        @open-element="emit('openElement', $event)"
+        @inline-request="inlineSession.runRequest"
+        @inline-abort="inlineSession.abort()"
+        @inline-decide="(id, decision) => committing.decide(id, decision)"
+        @inline-decide-all="decision => committing.decideAll(decision)"
+        @inline-dismiss="committing.cancel()"
       />
 
-      <footer v-if="relationships.length" class="mt-3 flex flex-wrap items-center gap-1.5">
+      <footer v-if="relationships.length" class="mt-2 flex shrink-0 flex-wrap items-center gap-1.5 px-4 pb-3 md:px-0 md:pb-0">
         <span class="text-meta font-medium text-text-muted">{{ tr('Relationships') }}</span>
         <span v-for="row in relationships.slice(0, 5)" :key="row.id" class="capsule h-8 bg-surface-2 px-2.5 text-meta">
           <span class="font-medium text-text-primary">{{ row.from }}</span>

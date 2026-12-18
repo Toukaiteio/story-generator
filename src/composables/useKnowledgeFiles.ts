@@ -7,6 +7,7 @@ import {
   convertKnowledgeDocumentToMarkdown,
 } from '@/app'
 import { useToast } from '@/composables/useToast'
+import { openFilesWithUserPicker, saveFileWithUserPicker } from '@/lib/fileAccess'
 import type { ComputedRef } from 'vue'
 import type { KnowledgeBase } from '@/types/knowledge'
 
@@ -25,30 +26,6 @@ function getFileExtension(fileName: string) {
   return (parts.length > 1 ? parts.pop() : '')?.toLowerCase() || ''
 }
 
-function decodeBase64(base64: string) {
-  const binary = atob(base64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i)
-  }
-  return bytes
-}
-
-function downloadTextFile(filename: string, content: string) {
-  const blob = new Blob([content], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  URL.revokeObjectURL(url)
-}
-
-/**
- * Knowledge base import/export works through Electron file dialogs when they
- * are available and falls back to hidden <input type="file"> elements in the
- * browser, so both input refs must stay bound in the page template.
- */
 export function useKnowledgeFiles(options: KnowledgeFilesOptions) {
   const knowledgeStore = useKnowledgeLibrary()
   const toast = useToast()
@@ -62,24 +39,8 @@ export function useKnowledgeFiles(options: KnowledgeFilesOptions) {
 
     const filename = buildKnowledgeBaseFileName(base)
     const content = serializeKnowledgeBaseFile(base)
-
-    const savedPath = await window.electronAPI?.dialog?.saveFile?.({
-      defaultPath: filename,
-      filters: [{ name: 'Knowledge Base File', extensions: ['json'] }],
-    })
-
-    if (savedPath && window.electronAPI?.file?.write) {
-      await window.electronAPI.file.write(savedPath, content)
-      toast.success(`Exported "${base.name}"`)
-      return
-    }
-
-    if (savedPath === null || savedPath === undefined) {
-      return
-    }
-
-    downloadTextFile(filename, content)
-    toast.success(`Exported "${base.name}"`)
+    const saved = await saveFileWithUserPicker(filename, content, 'application/json', 'json')
+    if (saved) toast.success(`Exported "${base.name}"`)
   }
 
   async function handleImportBaseFileContent(content: string) {
@@ -89,26 +50,22 @@ export function useKnowledgeFiles(options: KnowledgeFilesOptions) {
     knowledgeStore.setActiveKnowledgeBase(kb.id)
   }
 
-  function openImportBaseDialog() {
-    if (window.electronAPI?.dialog?.openFile) {
-      void handleImportBaseFile()
+  async function openImportBaseDialog() {
+    const picked = await openFilesWithUserPicker({
+      multiple: false,
+      description: 'Knowledge Base File',
+      accept: { 'application/json': ['.json'] },
+    })
+    if (picked === null) {
+      baseImportInputRef.value?.click()
       return
     }
-    baseImportInputRef.value?.click()
+    const file = picked[0]
+    if (!file) return
+    await handleImportBaseFileContent(await file.text())
   }
 
   async function handleImportBaseFile() {
-    if (window.electronAPI?.dialog?.openFile && window.electronAPI?.file?.read) {
-      const filePath = await window.electronAPI.dialog.openFile({
-        filters: [{ name: 'Knowledge Base File', extensions: ['json'] }],
-      })
-      if (!filePath) return
-      const content = await window.electronAPI.file.read(filePath)
-      if (!content) throw new Error('Unable to read knowledge base file')
-      await handleImportBaseFileContent(content)
-      return
-    }
-
     const input = baseImportInputRef.value
     const file = input?.files?.[0]
     if (!file) return
@@ -121,18 +78,28 @@ export function useKnowledgeFiles(options: KnowledgeFilesOptions) {
     void handleImportBaseFile()
   }
 
-  function openDocumentImportDialog() {
+  async function openDocumentImportDialog() {
     if (!options.activeBase.value) {
       toast.warning('Create or select a knowledge base first')
       return
     }
 
-    if (window.electronAPI?.dialog?.openFiles) {
-      void handleDocumentImportFiles()
+    const picked = await openFilesWithUserPicker({
+      multiple: true,
+      description: 'Documents',
+      accept: {
+        'text/*': ['.txt', '.md', '.markdown', '.html', '.htm', '.rtf'],
+        'application/msword': ['.doc'],
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+      },
+    })
+    if (picked === null) {
+      documentImportInputRef.value?.click()
       return
     }
-
-    documentImportInputRef.value?.click()
+    for (const file of picked) {
+      await importDocumentFromBytes(file.name, await file.arrayBuffer())
+    }
   }
 
   async function importDocumentFromBytes(fileName: string, bytes: Uint8Array | ArrayBuffer) {
@@ -169,23 +136,6 @@ export function useKnowledgeFiles(options: KnowledgeFilesOptions) {
 
   async function handleDocumentImportFiles() {
     if (!options.activeBase.value) return
-
-    if (window.electronAPI?.dialog?.openFiles && window.electronAPI?.file?.readBinary) {
-      const filePaths = await window.electronAPI.dialog.openFiles({
-        filters: [
-          { name: 'Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'rtf', 'doc', 'docx'] },
-        ],
-      })
-      if (!filePaths?.length) return
-
-      for (const filePath of filePaths) {
-        const fileName = filePath.split(/[\\/]/).pop() || filePath
-        const base64 = await window.electronAPI.file.readBinary(filePath)
-        if (!base64) continue
-        await importDocumentFromBytes(fileName, decodeBase64(base64))
-      }
-      return
-    }
 
     const input = documentImportInputRef.value
     const files = Array.from(input?.files ?? [])

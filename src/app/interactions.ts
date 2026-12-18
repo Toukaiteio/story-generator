@@ -26,11 +26,9 @@ import type { AgentType } from '@/types/agent'
 import { SELECTION_DIRECTIVES, EDITOR_SYSTEM } from './selectionActions'
 import { createElementActions } from './elementActions'
 import { resolveModel } from './modelResolver'
+import { isOpenEndedLength, plannedChapterCount } from '@/services/storyLength'
 import { countWords } from './textTools'
 export type { SelectionAction, SelectionContext } from './selectionActions'
-
-
-
 
 export interface ChapterPlanDraft {
   title: string
@@ -64,7 +62,11 @@ function buildStudioContext(project: StoryProject, chapterIndex: number): string
   const style = buildProjectStylePrompt(project)
   const chapter = project.chapters[chapterIndex]
   const blocks = [
-    `Project: ${project.name}. Genre: ${project.genre}. Reader: ${project.targetReader}. Language: ${project.language}.`,
+    `Project: ${project.name}. Genre: ${project.genre}. Reader: ${project.targetReader}. Language: ${project.language}. ${
+      isOpenEndedLength(project)
+        ? 'Length: open-ended, the story ends when its arc resolves.'
+        : `Length: ${plannedChapterCount(project)} chapters planned, ${project.chapters.length} written.`
+    }`,
     project.outline ? `Story outline:\n${project.outline}` : '',
     style ? `Writing style:\n${style.slice(0, 6000)}` : '',
     `Characters:\n${buildCharacterContextForTask(project.characters, 'writing')}`,
@@ -295,7 +297,9 @@ export function useStudioActions() {
       ].filter(Boolean),
       prompt: target
         ? `Rework the plan for chapter ${target.index + 1}.`
-        : `Propose chapter ${nextIndex + 1} of ${project.chapterConfig?.maxChapters ?? project.chapterCount}.`,
+        : isOpenEndedLength(project)
+          ? `Propose chapter ${nextIndex + 1}. This story has no fixed length, so plan the chapter on its own merits and end it on a hook that could carry forward or close the book.`
+          : `Propose chapter ${nextIndex + 1} of ${plannedChapterCount(project)}.`,
       temperature: 0.7,
       maxTokens: 8192,
     })
@@ -455,6 +459,7 @@ export function useStudioActions() {
    */
   async function inlineAgentTurn(
     payload: {
+      targetId?: string
       directive: string
       original: string
       text: string
@@ -467,22 +472,23 @@ export function useStudioActions() {
     const directive = payload.directive.trim()
     if (!directive) throw new Error('No instruction given.')
     const project = requireProject()
-    const chapterIndex = Math.max(0, payload.chapterNumber - 1)
-    const chapter = project.chapters[chapterIndex]
+    const isStoryBible = payload.targetId === 'story-bible' || payload.chapterNumber <= 0
+    const chapterIndex = isStoryBible ? 0 : Math.max(0, payload.chapterNumber - 1)
+    const chapter = isStoryBible ? undefined : project.chapters[chapterIndex]
     const catalog = useModelCatalog()
     const { modelRef } = resolveModel('editingAI')
 
     return runInlineAgentTurn({
       facts: {
         projectId: project.id,
-        chapterId: chapter?.id ?? `chapter-${chapterIndex}`,
+        chapterId: isStoryBible ? 'story-bible' : (chapter?.id ?? `chapter-${chapterIndex}`),
         name: project.name,
         genre: project.genre,
         targetReader: project.targetReader,
         language: project.language,
       },
       snapshot: {
-        chapterNumber: payload.chapterNumber,
+        chapterNumber: isStoryBible ? 0 : payload.chapterNumber,
         chapterTitle: payload.chapterTitle,
         text: payload.text,
         range: payload.range,
@@ -496,12 +502,17 @@ export function useStudioActions() {
         ].filter(Boolean).join('\n\n'),
         characters: () => buildCharacterContextForTask(project.characters, 'writing'),
         styleGuide: () => buildProjectStylePrompt(project),
-        chapterContext: () => [
-          chapter?.outline.objective ? `Chapter objective: ${chapter.outline.objective}` : '',
-          buildPreviousSummary(project, chapterIndex),
-          buildElementContextForChapter(project.elements, chapterIndex),
-          chapter ? getCanvasContextForChapter(project, chapter) : '',
-        ].filter(Boolean).join('\n\n'),
+        chapterContext: () => isStoryBible
+          ? [
+              project.summary ? `Story summary: ${project.summary}` : '',
+              buildElementContextForChapter(project.elements, Math.max(0, project.chapters.length - 1)),
+            ].filter(Boolean).join('\n\n')
+          : [
+              chapter?.outline.objective ? `Chapter objective: ${chapter.outline.objective}` : '',
+              buildPreviousSummary(project, chapterIndex),
+              buildElementContextForChapter(project.elements, chapterIndex),
+              chapter ? getCanvasContextForChapter(project, chapter) : '',
+            ].filter(Boolean).join('\n\n'),
         chapterBriefs: () => project.chapters
           .slice()
           .sort((a, b) => a.index - b.index)
@@ -521,7 +532,9 @@ export function useStudioActions() {
           `Target reader: ${project.targetReader || '(unset)'}`,
           `Language: ${project.language || '(unset)'}`,
           project.theme ? `Theme: ${project.theme}` : '',
-          `Chapters: ${project.chapters.length}`,
+          `Chapters: ${project.chapters.length}${
+            isOpenEndedLength(project) ? ' (open-ended length)' : ` of ${plannedChapterCount(project)}`
+          }`,
         ].filter(Boolean).join('\n'),
       },
       modelRef,
@@ -572,17 +585,23 @@ export function useStudioActions() {
     idea: string,
     options: {
       language?: string
+      /** 0 plans an open-ended story: an arc plus the chapters that start it. */
       targetChapters?: number
       onToken?: (token: string) => void
       signal?: AbortSignal
     } = {},
   ): Promise<StorySeedDraft> {
-    const targetChapters = Math.max(1, Math.min(99, Math.trunc(options.targetChapters ?? 12)))
+    const requested = Number(options.targetChapters)
+    const targetChapters = Number.isFinite(requested) ? Math.max(0, Math.min(99, Math.trunc(requested))) : 12
+    const plannedChapters = targetChapters || 5
+    const lengthPlan = targetChapters
+      ? `Plan exactly ${targetChapters} chapters: "chapterCount" must be exactly ${targetChapters}, the "chapters" array must contain exactly ${targetChapters} entries in reading order (one-line title plus one-sentence objective each), and the outline must cover every one of those chapters in order.`
+      : `The story has no fixed length: "chapterCount" must be 0, the "chapters" array must contain exactly ${plannedChapters} entries in reading order (one-line title plus one-sentence objective each) covering the opening, and the outline must describe the whole arc in acts so later chapters can be planned while writing.`
     const { modelRef, contextTokens } = resolveModel('storyPlanner')
     const payload = await runStructuredLoop({
       modelRef,
       contextTokens,
-      system: `You are a story architect. Expand a seed idea into a novel blueprint. Respond with JSON only: {"name","theme","genre","targetReader","chapterCount","outline","chapters":[{"title","objective"}],"characters":[{"name","role":"protagonist|antagonist|supporting|minor","personality":[],"appearance","motivation","goals","conflicts"}]}. Plan exactly ${targetChapters} chapters: "chapterCount" must be exactly ${targetChapters}, the "chapters" array must contain exactly ${targetChapters} entries in reading order (one-line title plus one-sentence objective each), and the outline must cover every one of those chapters in order. The outline is the complete chapter-by-chapter master outline as plain text. 4-8 characters. Never invent real-world brands or real people.`,
+      system: `You are a story architect. Expand a seed idea into a novel blueprint. Respond with JSON only: {"name","theme","genre","targetReader","chapterCount","outline","chapters":[{"title","objective"}],"characters":[{"name","role":"protagonist|antagonist|supporting|minor","personality":[],"appearance","motivation","goals","conflicts"}]}. ${lengthPlan} The outline is the complete chapter-by-chapter master outline as plain text. 4-8 characters. Never invent real-world brands or real people.`,
       contextBlocks: options.language ? [`Language: ${options.language}`] : [],
       prompt: `Seed idea: ${idea}`,
       temperature: 0.8,
@@ -590,14 +609,16 @@ export function useStudioActions() {
       signal: options.signal,
     }, { onToken: options.onToken })
 
-    const chapterCount = Math.max(1, Math.min(99, Number(payload.chapterCount) || targetChapters))
+    const chapterCount = targetChapters
+      ? Math.max(1, Math.min(99, Number(payload.chapterCount) || targetChapters))
+      : 0
     const chapters = Array.isArray(payload.chapters)
-      ? payload.chapters.slice(0, chapterCount).map((item: any, index: number) => ({
+      ? payload.chapters.slice(0, targetChapters || plannedChapters).map((item: any, index: number) => ({
           title: String(item?.title ?? '').trim(),
           objective: String(item?.objective ?? '').trim(),
         }))
       : []
-    while (chapters.length < chapterCount) {
+    while (chapters.length < plannedChapters) {
       chapters.push({ title: `Chapter ${chapters.length + 1}`, objective: '' })
     }
 

@@ -1,42 +1,44 @@
 import type { Config } from 'tailwindcss'
 
+const cssVar = (name: string) => `rgb(var(${name}) / <alpha-value>)`
+
 export default {
   content: ['./index.html', './src/**/*.{vue,js,ts,jsx,tsx}'],
   theme: {
     extend: {
       colors: {
         surface: {
-          0: '#F2F2F7',
-          1: '#FFFFFF',
-          2: '#E5E5EA',
-          3: '#D1D1D6',
-          4: '#C7C7CC',
-          5: '#AEAEB2',
+          0: cssVar('--color-surface-0'),
+          1: cssVar('--color-surface-1'),
+          2: cssVar('--color-surface-2'),
+          3: cssVar('--color-surface-3'),
+          4: cssVar('--color-surface-4'),
+          5: cssVar('--color-surface-5'),
         },
-        line: 'rgba(0, 0, 0, 0.08)',
+        line: cssVar('--color-line'),
         text: {
-          primary: '#1C1C1E',
-          secondary: '#3C3C43',
-          muted: '#8A8A8E',
-          inverse: '#FFFFFF',
+          primary: cssVar('--color-text-primary'),
+          secondary: cssVar('--color-text-secondary'),
+          muted: cssVar('--color-text-muted'),
+          inverse: cssVar('--color-text-inverse'),
         },
         accent: {
-          DEFAULT: '#007AFF',
-          hover: '#0A84FF',
-          muted: '#0062CC',
-          subtle: '#EAF4FF',
+          DEFAULT: cssVar('--color-accent'),
+          hover: cssVar('--color-accent-hover'),
+          muted: cssVar('--color-accent-muted'),
+          subtle: cssVar('--color-accent-subtle'),
         },
         success: {
-          DEFAULT: '#34C759',
-          subtle: '#EAF9EE',
+          DEFAULT: cssVar('--color-success'),
+          subtle: cssVar('--color-success-subtle'),
         },
         warning: {
-          DEFAULT: '#FF9F0A',
-          subtle: '#FFF5E5',
+          DEFAULT: cssVar('--color-warning'),
+          subtle: cssVar('--color-warning-subtle'),
         },
         danger: {
-          DEFAULT: '#FF3B30',
-          subtle: '#FFF0EF',
+          DEFAULT: cssVar('--color-danger'),
+          subtle: cssVar('--color-danger-subtle'),
         },
       },
       fontFamily: {
@@ -80,9 +82,9 @@ export default {
         'ios-lg': '28px',
       },
       boxShadow: {
-        ios: '0 1px 3px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.04)',
-        'ios-lg': '0 2px 8px rgba(0, 0, 0, 0.08), 0 24px 60px rgba(0, 0, 0, 0.10)',
-        'ios-pill': '0 1px 2px rgba(0, 0, 0, 0.10), 0 4px 14px rgba(0, 0, 0, 0.06)',
+        ios: 'var(--shadow-ios)',
+        'ios-lg': 'var(--shadow-ios-lg)',
+        'ios-pill': 'var(--shadow-ios-pill)',
       },
       animation: {
         'fade-in': 'fadeIn 150ms ease-out',

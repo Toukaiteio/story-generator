@@ -2,6 +2,12 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { generateId } from '@/lib/id'
 import { readJsonStorage, writeJsonStorage } from '@/lib/storage'
+import {
+  deleteProjectFromActiveRoot,
+  ensureStorageInitialized,
+  loadProjectsFromActiveRoot,
+  saveProjectToActiveRoot,
+} from '@/lib/storageManager'
 import type { StoryProject, WritingFormat } from '@/types/project'
 import { createProjectExportSync } from './projectExportSync'
 import { normalizeElements } from '@/services/elements'
@@ -174,14 +180,16 @@ export const useProjectStore = defineStore('project', () => {
     delete exportBuffers.value[id]
     projects.value.splice(index, 1)
     if (activeProjectId.value === id) activeProjectId.value = null
-    let deleted: boolean | undefined
+    let deleted = true
     try {
-      deleted = await window.electronAPI?.project?.delete(id, project.directoryPath, options.deleteFiles)
+      if (options.deleteFiles !== false) {
+        deleted = await deleteProjectFromActiveRoot(id)
+      }
     } catch (error) {
       console.error('Failed to delete project:', error)
       deleted = false
     }
-    if (deleted === false) {
+    if (!deleted) {
       projects.value = previousProjects
       activeProjectId.value = previousActiveProjectId
       if (previousBinding) exportBindings.value[id] = previousBinding
@@ -194,7 +202,15 @@ export const useProjectStore = defineStore('project', () => {
     exportSync.persistBindings()
     exportSync.persistBuffers()
     persistLocalCache()
-    return deleted ?? true
+    return true
+  }
+
+  function applyExternalProjects(incoming: StoryProject[]) {
+    projects.value = migrateProjects(incoming)
+    reconcileActiveProject()
+    exportSync.cleanupDangling()
+    exportSync.flushPending()
+    persistLocalCache()
   }
 
   function setActiveProject(id: string | null) {
@@ -209,17 +225,30 @@ export const useProjectStore = defineStore('project', () => {
   async function loadProjects() {
     isLoading.value = true
     try {
-      const data = await window.electronAPI?.project?.list?.()
-      if (Array.isArray(data)) {
-        projects.value = migrateProjects(data)
-        reconcileActiveProject()
-        exportSync.cleanupDangling()
-        exportSync.flushPending()
-        persistLocalCache()
-        return
+      await ensureStorageInitialized()
+      const diskProjects = await loadProjectsFromActiveRoot()
+      const cached = migrateProjects(readJsonStorage<any[]>(PROJECT_STORAGE_KEY, []))
+
+      if (Array.isArray(diskProjects) && diskProjects.length > 0) {
+        const byId = new Map<string, StoryProject>()
+        for (const item of migrateProjects(diskProjects)) {
+          byId.set(item.id, item)
+        }
+        for (const item of cached) {
+          const existing = byId.get(item.id)
+          if (!existing || Date.parse(item.updatedAt || '0') > Date.parse(existing.updatedAt || '0')) {
+            byId.set(item.id, item)
+          }
+        }
+        projects.value = migrateProjects([...byId.values()])
+      } else {
+        projects.value = cached
+        // Backfill active file system directory if projects existed only in cache.
+        for (const item of cached) {
+          void saveProjectToActiveRoot(item)
+        }
       }
 
-      projects.value = migrateProjects(readJsonStorage<any[]>(PROJECT_STORAGE_KEY, []))
       reconcileActiveProject()
       exportSync.cleanupDangling()
       exportSync.flushPending()
@@ -247,21 +276,8 @@ export const useProjectStore = defineStore('project', () => {
       .catch(() => null)
       .then(async () => {
         try {
-          if (window.electronAPI?.project?.save) {
-            const savedProject = await window.electronAPI.project.save(snapshot, directoryPath)
-            if (savedProject && typeof savedProject === 'object' && typeof savedProject.directoryPath === 'string' && savedProject.directoryPath.trim()) {
-              const savedDirectoryPath = savedProject.directoryPath.trim()
-              const currentIndex = projects.value.findIndex(item => item.id === snapshot.id)
-              if (currentIndex >= 0) {
-                projects.value[currentIndex] = {
-                  ...projects.value[currentIndex],
-                  directoryPath: savedDirectoryPath,
-                }
-              } else {
-                project.directoryPath = savedDirectoryPath
-              }
-            }
-          }
+          const ok = await saveProjectToActiveRoot(snapshot)
+          if (!ok) return null
           const currentProject = getProjectById(snapshot.id) ?? project
           exportSync.scheduleForProject(currentProject)
           persistLocalCache()
@@ -295,6 +311,7 @@ export const useProjectStore = defineStore('project', () => {
     importProject,
     updateProject,
     deleteProject,
+    applyExternalProjects,
     setActiveProject,
     loadProjects,
     getProjectById,

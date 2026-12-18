@@ -316,9 +316,14 @@ export function buildInlineContextTools(
 function buildTurnMessage(snapshot: InlineManuscriptSnapshot, directive: string): string {
   const target = snapshot.original.trim()
     ? `Selected passage to rewrite (available in full via get_selection):\n${snapshot.original}`
-    : 'Target: an insertion point inside the chapter (nothing is selected).'
+    : snapshot.chapterNumber > 0
+      ? 'Target: an insertion point inside the chapter (nothing is selected).'
+      : 'Target: an insertion point inside the story bible (nothing is selected).'
+  const location = snapshot.chapterNumber > 0
+    ? `Chapter ${snapshot.chapterNumber}: ${snapshot.chapterTitle}`
+    : `Document: ${snapshot.chapterTitle || 'Story bible'}`
   return [
-    `Chapter ${snapshot.chapterNumber}: ${snapshot.chapterTitle}`,
+    location,
     target,
     `Author request:\n${directive.trim()}`,
   ].join('\n\n')

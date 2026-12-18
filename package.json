@@ -1,82 +1,14 @@
 {
   "name": "story-generator",
   "version": "0.2.0",
-  "description": "Multi-agent story creation system",
-  "main": "dist-electron/main.js",
+  "description": "Multi-agent story creation web studio",
   "scripts": {
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",
     "build": "vite build",
     "preview": "vite preview",
-    "electron:dev": "vite",
-    "electron:build": "vite build && electron-builder",
-    "release:build": "vite build && electron-builder --publish never",
-    "release": "vite build && electron-builder --publish always",
+    "test": "vitest run",
     "icon": "node scripts/render-icon.cjs && node scripts/build-ico.cjs"
-  },
-  "build": {
-    "appId": "com.storygenerator.app",
-    "productName": "Story Generator",
-    "directories": {
-      "output": "release"
-    },
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
-    "files": [
-      "dist/**/*",
-      "dist-electron/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "build/icon.png",
-        "to": "build/icon.png"
-      }
-    ],
-    "asar": true,
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "Toukaiteio",
-        "repo": "story-generator",
-        "releaseType": "release"
-      }
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "signAndEditExecutable": false,
-      "icon": "build/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
-    },
-    "icon": "build/icon.png",
-    "mac": {
-      "icon": "build/icon.png",
-      "category": "public.app-category.productivity",
-      "target": [
-        "dmg",
-        "zip"
-      ]
-    },
-    "linux": {
-      "icon": "build/icon.png",
-      "category": "Office",
-      "target": [
-        "AppImage",
-        "deb"
-      ]
-    }
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.95.0",
@@ -84,11 +16,6 @@
     "@mariozechner/pi-agent-core": "^0.73.1",
     "@mariozechner/pi-ai": "^0.73.1",
     "@opentelemetry/api": "^1.10.0",
-    "@vue-flow/background": "^1.3.2",
-    "@vue-flow/controls": "^1.1.3",
-    "@vue-flow/core": "^1.48.2",
-    "@vue-flow/minimap": "^1.5.4",
-    "electron-updater": "^6.8.11",
     "jszip": "^3.10.1",
     "lucide-vue-next": "^0.469.0",
     "pinia": "^2.3.0",
@@ -100,15 +27,10 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.3",
     "autoprefixer": "^10.4.20",
-    "electron": "^45.1.0",
-    "electron-builder": "^26.18.1",
-    "electron-builder-squirrel-windows": "26.18.1",
     "postcss": "^8.5.32",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
     "vite": "^6.4.5",
-    "vite-plugin-electron": "^0.29.1",
-    "vite-plugin-electron-renderer": "^0.14.7",
     "vitest": "^4.1.12",
     "vue-tsc": "^2.2.0"
   },

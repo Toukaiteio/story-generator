@@ -190,7 +190,6 @@ export function prepareRuntime(): FullRuntime {
 
 export function resolveChapterCount(value: unknown): number {
   const parsed = Number(value)
-  return Number.isFinite(parsed)
-    ? Math.max(1, Math.min(9999, Math.trunc(parsed)))
-    : 8
+  if (!Number.isFinite(parsed)) return 8
+  return Math.max(0, Math.min(9999, Math.trunc(parsed)))
 }

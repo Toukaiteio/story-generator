@@ -14,7 +14,8 @@ export interface InlineEditorHandle {
  * live chapter draft without duplicating review or abort logic.
  */
 export function useChapterInlineSession(options: {
-  chapter: () => Chapter | null
+  chapter?: () => Chapter | null
+  targetId?: () => string | null
   title: () => string
   content: () => string
   proposeReview: (
@@ -37,20 +38,22 @@ export function useChapterInlineSession(options: {
   }
 
   async function runRequest(payload: InlineReviewPayload) {
-    const target = options.chapter()
-    if (!target) return
+    const chapter = options.chapter?.() ?? null
+    const targetId = options.targetId ? options.targetId() : chapter?.id ?? null
+    if (!targetId) return
     abort()
     controller = new AbortController()
     const signal = controller.signal
     const text = options.content()
     const base = text
     const editor = options.editorRef()
-    const chapterTitle = options.title() || target.title || ''
+    const chapterTitle = options.title() || chapter?.title || ''
 
     try {
       const isRewrite = Boolean(payload.original.trim())
       const turn = await actions.inlineAgentTurn(
         {
+          targetId,
           directive: payload.instruction,
           original: payload.original,
           text,

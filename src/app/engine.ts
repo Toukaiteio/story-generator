@@ -3,62 +3,19 @@ import { useProviderStore } from '@/stores/provider'
 import { providerManager } from '@/services/provider'
 import { getAgent } from '@/services/agent'
 import { extractJsonObject } from '@/services/agent/validation'
-import { agentTodoListState, clearAgentTodoList } from '@/services/agent/todolist'
 import type { AgentType } from '@/types/agent'
-import type { ChapterOutline } from '@/types/chapter'
 import type { GenerationStage } from '@/types/project'
 import type { ProviderModelRef } from '@/types/provider'
-import type { AgentTodoItem, AgentTodoListState } from '@/services/agent/todolist'
 import type { ChapterAuditIssue } from '@/services/generation/types'
 import type {
-  AssistantCallbacks,
   GenerationError,
   ToolContinuationRequest,
-  ToolStatusUpdate,
 } from '@/stores/generation/types'
 
 export type {
-  AgentTodoItem,
-  AgentTodoListState,
   ChapterAuditIssue,
-  AssistantCallbacks,
   GenerationError,
   ToolContinuationRequest,
-  ToolStatusUpdate,
-}
-
-export interface ChapterEditOptions {
-  currentContent?: string
-  modelRef?: ProviderModelRef | null
-  onToolStatus?: (status: ToolStatusUpdate) => void
-  onTodoList?: (state: AgentTodoListState) => void
-  onToken?: (token: string) => void
-  onReasoningToken?: (token: string) => void
-  signal?: AbortSignal
-}
-
-export interface ChapterOutlineEditOptions {
-  currentTitle?: string
-  currentOutline?: ChapterOutline
-  modelRef?: ProviderModelRef | null
-  onToolStatus?: (status: ToolStatusUpdate) => void
-  onTodoList?: (state: AgentTodoListState) => void
-  onToken?: (token: string) => void
-  onReasoningToken?: (token: string) => void
-  signal?: AbortSignal
-}
-
-export interface ChapterEditResult {
-  content: string
-  summary: string
-  toolName: string
-}
-
-export interface ChapterOutlineEditResult {
-  title: string
-  outline: ChapterOutline
-  summary: string
-  toolName: string
 }
 
 export interface ProofreadSegmentOptions {
@@ -94,11 +51,7 @@ export interface StoryEngine {
   readonly errors: GenerationError[]
   readonly activeChapterIndex: number | null
   readonly pendingToolContinuation: ToolContinuationRequest | null
-  readonly todoList: AgentTodoListState
 
-  chat(prompt: string, modelRef?: ProviderModelRef | null, callbacks?: AssistantCallbacks): Promise<string>
-  editChapter(prompt: string, options?: ChapterEditOptions): Promise<ChapterEditResult>
-  editChapterOutline(prompt: string, options?: ChapterOutlineEditOptions): Promise<ChapterOutlineEditResult>
   auditChapter(prompt: string, projectId?: string): Promise<ChapterAuditIssue[]>
   proofreadChapter(prompt: string, projectId?: string): Promise<ChapterAuditIssue[]>
   proofreadContent(
@@ -119,8 +72,6 @@ export interface StoryEngine {
   beginTask(stage: GenerationStage, message: string, chapterIndex?: number | null): void
   updateTask(message: string, chapterIndex?: number | null): void
   finishTask(): void
-  setTodoList(state: AgentTodoListState): void
-  clearTodoList(): void
   continueToolCalls(): void
   stopToolCalls(): void
 
@@ -175,17 +126,7 @@ export function useStoryEngine(): StoryEngine {
     get errors() { return generation.errors },
     get activeChapterIndex() { return generation.currentChapterIndex },
     get pendingToolContinuation() { return generation.toolContinuationRequest },
-    get todoList() { return agentTodoListState.value },
 
-    chat(prompt, modelRef, callbacks) {
-      return generation.chatWithAssistant(prompt, modelRef, callbacks)
-    },
-    editChapter(prompt, options) {
-      return generation.editChapterWithTool(prompt, options)
-    },
-    editChapterOutline(prompt, options) {
-      return generation.editChapterOutlineWithTool(prompt, options)
-    },
     auditChapter(prompt, projectId) {
       return generation.auditChapterWithTool(prompt, projectId)
     },
@@ -213,8 +154,6 @@ export function useStoryEngine(): StoryEngine {
     beginTask(stage, message, chapterIndex) { generation.beginManualTask(stage, message, chapterIndex) },
     updateTask(message, chapterIndex) { generation.updateManualTask(message, chapterIndex) },
     finishTask() { generation.finishManualTask() },
-    setTodoList(state) { agentTodoListState.value = state },
-    clearTodoList() { clearAgentTodoList() },
     continueToolCalls() { generation.toolContinuationRequest?.continue() },
     stopToolCalls() { generation.toolContinuationRequest?.stop() },
 

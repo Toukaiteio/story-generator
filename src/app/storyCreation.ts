@@ -10,6 +10,10 @@ export interface StoryCreationOptions {
   language: string
   format: WritingFormat
   styleId: string
+  /** Voice directive kept when no saved style is bound. */
+  styleNote?: string
+  /** Explicit author preferences and constraints distilled from the creation chat. */
+  customRequirements?: string
   /** Defaults to the app's configured storage path. */
   directoryPath?: string
 }
@@ -26,9 +30,9 @@ export async function createStoryFromSeed(
   const projectStore = useStoryProject()
   const writingStyles = useWritingStyleLibrary()
   const ui = useWorkspaceUi()
-  const resolvedStyle = writingStyles.resolveStyleContent(options.styleId)
+  const resolvedStyle = writingStyles.resolveStyleContent(options.styleId) || options.styleNote?.trim() || ''
   const style = writingStyles.getStyleById(options.styleId)
-  const chapterCount = Math.max(1, Math.min(99, draft.chapterCount))
+  const chapterCount = draft.chapterCount > 0 ? Math.min(99, Math.trunc(draft.chapterCount)) : 0
   const project = await projectStore.createProject({
     name: draft.name || 'Untitled Story',
     theme: draft.theme,
@@ -41,7 +45,7 @@ export async function createStoryFromSeed(
     writingFormat: options.format,
     chapterCount,
     constraints: { required: [], forbidden: [] },
-    customRequirements: '',
+    customRequirements: options.customRequirements?.trim() || '',
     directoryPath: options.directoryPath ?? ui.defaultStoragePath,
   })
   const now = new Date().toISOString()

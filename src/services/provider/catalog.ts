@@ -14,19 +14,128 @@ export const defaultBaseUrls: Record<ProviderType, string> = {
   google: 'https://generativelanguage.googleapis.com',
 }
 
+const openaiContextFallback: Record<string, number> = {
+  'gpt-6.3-astra': 1050000,
+  'gpt-6.2-astra': 1050000,
+  'gpt-6.2-sol': 1050000,
+  'gpt-6.1-sol': 1050000,
+  'gpt-6.1-terra': 1050000,
+  'gpt-6-luna': 1050000,
+  'gpt-6-astra': 1050000,
+  'gpt-6-sol': 1050000,
+  'gpt-4o': 128000,
+  'gpt-4o-mini': 128000,
+  'gpt-4-turbo': 128000,
+  'gpt-4': 8192,
+  'gpt-4-32k': 32768,
+  'gpt-3.5-turbo': 16385,
+  'gpt-3.5-turbo-16k': 16385,
+  'o1': 200000,
+  'o1-mini': 128000,
+  'o1-pro': 200000,
+  'o3': 200000,
+  'o3-mini': 200000,
+  'o4-mini': 200000,
+  'gpt-4.1': 1047576,
+  'gpt-4.1-mini': 1047576,
+  'gpt-4.1-nano': 1047576,
+  'gpt-5': 1047576,
+  'gpt-5-mini': 1047576,
+  'gpt-5-nano': 1047576,
+  'text-embedding-3-small': 8192,
+  'text-embedding-3-large': 8192,
+  'text-embedding-ada-002': 8192,
+}
+
+const anthropicContextFallback: Record<string, number> = {
+  'claude-fable-5-2': 1000000,
+  'claude-fable-5-1': 1000000,
+  'claude-fable-5': 1000000,
+  'claude-opus-5-5': 1000000,
+  'claude-opus-5': 1000000,
+  'claude-sonnet-5-5': 1000000,
+  'claude-sonnet-5': 1000000,
+  'claude-haiku-5-5': 1000000,
+  'claude-opus-4-20250514': 200000,
+  'claude-sonnet-4-20250514': 200000,
+  'claude-haiku-4-20250414': 200000,
+  'claude-3-5-sonnet-20241022': 200000,
+  'claude-3-5-haiku-20241022': 200000,
+  'claude-3-opus-20240229': 200000,
+  'claude-3-sonnet-20240229': 200000,
+  'claude-3-haiku-20240307': 200000,
+}
+
+const googleContextFallback: Record<string, number> = {
+  'gemini-4-carbon': 1048576,
+  'gemini-4-neon': 1048576,
+  'gemini-4-hydrogen': 1048576,
+  'gemini-4-argon': 1048576,
+  'gemini-3.8-flash': 1048576,
+  'gemini-2.5-pro': 1048576,
+  'gemini-2.5-flash': 1048576,
+  'gemini-2.0-flash': 1048576,
+  'gemini-2.0-flash-lite': 1048576,
+  'gemini-1.5-pro': 2097152,
+  'gemini-1.5-flash': 1048576,
+  'gemini-embedding-2': 8192,
+  'gemini-embedding-001': 2048,
+  'text-embedding-004': 2048,
+}
+
+function inferContextTokens(providerType: ProviderType, modelId: string): { tokens: number | null; source: 'fallback' | null } {
+  const id = modelId.toLowerCase()
+  const table = providerType === 'openai' || providerType === 'openai-responses' ? openaiContextFallback : providerType === 'google' ? googleContextFallback : anthropicContextFallback
+
+  // Exact match
+  if (table[id]) return { tokens: table[id], source: 'fallback' }
+  if (id.includes('embedding')) return { tokens: null, source: null }
+
+  // Pattern match for OpenAI
+  if (providerType === 'openai' || providerType === 'openai-responses') {
+    if (id.includes('gpt-6')) return { tokens: 1050000, source: 'fallback' }
+    if (id.includes('gpt-4.1') || id.includes('gpt-5')) return { tokens: 1047576, source: 'fallback' }
+    if (id.includes('gpt-4o') || id.includes('gpt-4-turbo')) return { tokens: 128000, source: 'fallback' }
+    if (id.includes('o1') || id.includes('o3') || id.includes('o4')) return { tokens: 200000, source: 'fallback' }
+    if (id.includes('gpt-4')) return { tokens: 8192, source: 'fallback' }
+    if (id.includes('gpt-3.5')) return { tokens: 16385, source: 'fallback' }
+  }
+
+  // Pattern match for Anthropic
+  if (providerType === 'anthropic') {
+    if (/claude-(fable|opus|sonnet|haiku)-5(?:-|$)/.test(id)) return { tokens: 1000000, source: 'fallback' }
+    if (id.includes('claude')) return { tokens: 200000, source: 'fallback' }
+  }
+
+  // Pattern match for Google
+  if (providerType === 'google') {
+    if (id.includes('gemini-4')) return { tokens: 1048576, source: 'fallback' }
+    if (id.includes('gemini-2.5') || id.includes('gemini-2.0')) return { tokens: 1048576, source: 'fallback' }
+    if (id.includes('gemini-1.5-pro')) return { tokens: 2097152, source: 'fallback' }
+    if (id.includes('gemini-1.5')) return { tokens: 1048576, source: 'fallback' }
+    if (id.includes('gemini')) return { tokens: 1048576, source: 'fallback' }
+  }
+
+  return { tokens: 131072, source: 'fallback' }
+}
+
 function builtinModel(
+  providerType: ProviderType,
   id: string,
   name: string,
   tier: ModelConfig['tier'],
   maxTokens: number,
   overrides: Partial<ModelConfig> = {},
 ): ModelConfig {
+  const context = inferContextTokens(providerType, id)
   return {
     id,
     name,
     tier,
     maxTokens,
     maxTokensSource: 'fallback',
+    contextTokens: context.tokens,
+    contextTokensSource: context.source,
     inputTypes: ['text'],
     inputTypesSource: 'fallback',
     supportsStreaming: true,
@@ -39,31 +148,48 @@ function builtinModel(
 
 export const builtinModels: Record<ProviderType, ModelConfig[]> = {
   openai: [
-    builtinModel('gpt-4o', 'GPT-4o', 'expert', 16384, { inputTypes: ['text', 'image'] }),
-    builtinModel('gpt-4o-mini', 'GPT-4o Mini', 'standard', 16384, { inputTypes: ['text', 'image'] }),
-    builtinModel('text-embedding-3-small', 'Text Embedding 3 Small', 'standard', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536 }),
-    builtinModel('text-embedding-3-large', 'Text Embedding 3 Large', 'expert', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072 }),
+    builtinModel('openai', 'gpt-6.3-astra', 'GPT-6.3 Astra', 'expert', 128000, { inputTypes: ['text', 'image', 'audio'] }),
+    builtinModel('openai', 'gpt-6.2-sol', 'GPT-6.2 Sol', 'expert', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('openai', 'gpt-6.1-terra', 'GPT-6.1 Terra', 'standard', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('openai', 'gpt-6-luna', 'GPT-6 Luna', 'standard', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('openai', 'text-embedding-3-small', 'Text Embedding 3 Small', 'standard', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536 }),
+    builtinModel('openai', 'text-embedding-3-large', 'Text Embedding 3 Large', 'expert', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072 }),
   ],
   'openai-responses': [
-    builtinModel('gpt-4o', 'GPT-4o', 'expert', 16384, { inputTypes: ['text', 'image'] }),
-    builtinModel('gpt-4o-mini', 'GPT-4o Mini', 'standard', 16384, { inputTypes: ['text', 'image'] }),
-    builtinModel('text-embedding-3-small', 'Text Embedding 3 Small', 'standard', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536 }),
-    builtinModel('text-embedding-3-large', 'Text Embedding 3 Large', 'expert', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072 }),
+    builtinModel('openai-responses', 'gpt-6.3-astra', 'GPT-6.3 Astra', 'expert', 128000, { inputTypes: ['text', 'image', 'audio'] }),
+    builtinModel('openai-responses', 'gpt-6.2-sol', 'GPT-6.2 Sol', 'expert', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('openai-responses', 'gpt-6.1-terra', 'GPT-6.1 Terra', 'standard', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('openai-responses', 'gpt-6-luna', 'GPT-6 Luna', 'standard', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('openai-responses', 'text-embedding-3-small', 'Text Embedding 3 Small', 'standard', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 1536 }),
+    builtinModel('openai-responses', 'text-embedding-3-large', 'Text Embedding 3 Large', 'expert', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072 }),
   ],
   anthropic: [
-    builtinModel('claude-sonnet-4-20250514', 'Claude Sonnet 4', 'expert', 8192, { inputTypes: ['text', 'image'] }),
-    builtinModel('claude-haiku-4-20250414', 'Claude Haiku 4', 'standard', 8192, { inputTypes: ['text', 'image'] }),
+    builtinModel('anthropic', 'claude-opus-5-5', 'Claude Opus 5.5', 'expert', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('anthropic', 'claude-sonnet-5-5', 'Claude Sonnet 5.5', 'expert', 128000, { inputTypes: ['text', 'image'] }),
+    builtinModel('anthropic', 'claude-haiku-5-5', 'Claude Haiku 5.5', 'standard', 128000, { inputTypes: ['text', 'image'] }),
   ],
   google: [
-    builtinModel('gemini-2.5-pro', 'Gemini 2.5 Pro', 'expert', 65536, { inputTypes: ['text', 'image'] }),
-    builtinModel('gemini-2.5-flash', 'Gemini 2.5 Flash', 'standard', 65536, { inputTypes: ['text', 'image'] }),
-    builtinModel('gemini-2.0-flash', 'Gemini 2.0 Flash', 'standard', 8192, { inputTypes: ['text', 'image'] }),
-    builtinModel('text-embedding-004', 'Text Embedding 004', 'standard', 2048, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 768 }),
+    builtinModel('google', 'gemini-4-carbon', 'Gemini 4 Carbon', 'expert', 65536, { inputTypes: ['text', 'image', 'audio', 'video', 'file'] }),
+    builtinModel('google', 'gemini-4-neon', 'Gemini 4 Neon', 'expert', 65536, { inputTypes: ['text', 'image', 'audio', 'video', 'file'] }),
+    builtinModel('google', 'gemini-4-hydrogen', 'Gemini 4 Hydrogen', 'standard', 65536, { inputTypes: ['text', 'image', 'audio', 'video', 'file'] }),
+    builtinModel('google', 'gemini-embedding-2', 'Gemini Embedding 2', 'standard', 8192, { supportsStreaming: false, supportsEmbeddings: true, embeddingDimensions: 3072, inputTypes: ['text', 'image', 'audio', 'video'] }),
   ],
 }
 
 export function formatModelLabel(providerName: string, modelName: string) {
   return `${providerName}/${modelName}`
+}
+
+export function formatTokenLimit(tokens: number | string | null | undefined): string {
+  const value = Number(tokens)
+  if (!Number.isFinite(value) || value <= 0) return '—'
+  if (value < 1000) return String(Math.trunc(value))
+  if (value >= 1_000_000) {
+    const scaled = value % 1_048_576 === 0 ? value / 1_048_576 : value / 1_000_000
+    return `${Number(scaled.toFixed(2))}M`
+  }
+  const scaled = value % 1024 === 0 && value % 1000 !== 0 ? value / 1024 : value / 1000
+  return `${Math.round(scaled)}K`
 }
 
 export function normalizeProviderId(value: string) {
@@ -100,12 +226,12 @@ function inferTier(providerType: ProviderType, modelId: string): 'expert' | 'sta
   const id = modelId.toLowerCase()
 
   if (providerType === 'openai' || providerType === 'openai-responses') {
-    if (id.includes('mini') || id.includes('nano') || id.includes('light')) return 'standard'
+    if (id.includes('mini') || id.includes('nano') || id.includes('light') || id.includes('terra') || id.includes('luna')) return 'standard'
     return 'expert'
   }
 
   if (providerType === 'google') {
-    if (id.includes('pro')) return 'expert'
+    if (id.includes('pro') || id.includes('carbon') || id.includes('neon')) return 'expert'
     return 'standard'
   }
 
@@ -149,6 +275,8 @@ function inferEmbeddingDimensions(modelId: string, apiDimensions?: number | null
     'text-embedding-ada-002': 1536,
     'text-embedding-004': 768,
     'embedding-001': 768,
+    'gemini-embedding-2': 3072,
+    'gemini-embedding-001': 3072,
   }
 
   const id = modelId.toLowerCase()
@@ -171,93 +299,21 @@ function inferMaxTokens(providerType: ProviderType, modelId: string): number {
   const id = modelId.toLowerCase()
 
   if (providerType === 'openai' || providerType === 'openai-responses') {
+    if (id.includes('gpt-6')) return 128000
     if (id.includes('mini') || id.includes('nano')) return 16384
     if (id.includes('gpt-5') || id.includes('4.1')) return 32768
     return 65536
   }
 
   if (providerType === 'google') {
-    if (id.includes('pro')) return 65536
+    if (id.includes('gemini-4') || id.includes('pro')) return 65536
     return 8192
   }
 
+  if (/claude-(fable|opus|sonnet|haiku)-5(?:-|$)/.test(id)) return 128000
   if (id.includes('haiku') || id.includes('mini')) return 8192
   if (id.includes('sonnet') || id.includes('opus')) return 8192
   return 8192
-}
-
-const openaiContextFallback: Record<string, number> = {
-  'gpt-4o': 128000,
-  'gpt-4o-mini': 128000,
-  'gpt-4-turbo': 128000,
-  'gpt-4': 8192,
-  'gpt-4-32k': 32768,
-  'gpt-3.5-turbo': 16385,
-  'gpt-3.5-turbo-16k': 16385,
-  'o1': 200000,
-  'o1-mini': 128000,
-  'o1-pro': 200000,
-  'o3': 200000,
-  'o3-mini': 200000,
-  'o4-mini': 200000,
-  'gpt-4.1': 1047576,
-  'gpt-4.1-mini': 1047576,
-  'gpt-4.1-nano': 1047576,
-  'gpt-5': 1047576,
-  'gpt-5-mini': 1047576,
-  'gpt-5-nano': 1047576,
-}
-
-const anthropicContextFallback: Record<string, number> = {
-  'claude-opus-4-20250514': 200000,
-  'claude-sonnet-4-20250514': 200000,
-  'claude-haiku-4-20250414': 200000,
-  'claude-3-5-sonnet-20241022': 200000,
-  'claude-3-5-haiku-20241022': 200000,
-  'claude-3-opus-20240229': 200000,
-  'claude-3-sonnet-20240229': 200000,
-  'claude-3-haiku-20240307': 200000,
-}
-
-const googleContextFallback: Record<string, number> = {
-  'gemini-2.5-pro': 1048576,
-  'gemini-2.5-flash': 1048576,
-  'gemini-2.0-flash': 1048576,
-  'gemini-2.0-flash-lite': 1048576,
-  'gemini-1.5-pro': 2097152,
-  'gemini-1.5-flash': 1048576,
-}
-
-function inferContextTokens(providerType: ProviderType, modelId: string): { tokens: number | null; source: 'fallback' | null } {
-  const id = modelId.toLowerCase()
-  const table = providerType === 'openai' || providerType === 'openai-responses' ? openaiContextFallback : providerType === 'google' ? googleContextFallback : anthropicContextFallback
-
-  // Exact match
-  if (table[id]) return { tokens: table[id], source: 'fallback' }
-
-  // Pattern match for OpenAI
-  if (providerType === 'openai' || providerType === 'openai-responses') {
-    if (id.includes('gpt-4.1') || id.includes('gpt-5')) return { tokens: 1047576, source: 'fallback' }
-    if (id.includes('gpt-4o') || id.includes('gpt-4-turbo')) return { tokens: 128000, source: 'fallback' }
-    if (id.includes('o1') || id.includes('o3') || id.includes('o4')) return { tokens: 200000, source: 'fallback' }
-    if (id.includes('gpt-4')) return { tokens: 8192, source: 'fallback' }
-    if (id.includes('gpt-3.5')) return { tokens: 16385, source: 'fallback' }
-  }
-
-  // Pattern match for Anthropic
-  if (providerType === 'anthropic') {
-    if (id.includes('claude')) return { tokens: 200000, source: 'fallback' }
-  }
-
-  // Pattern match for Google
-  if (providerType === 'google') {
-    if (id.includes('gemini-2.5') || id.includes('gemini-2.0')) return { tokens: 1048576, source: 'fallback' }
-    if (id.includes('gemini-1.5-pro')) return { tokens: 2097152, source: 'fallback' }
-    if (id.includes('gemini-1.5')) return { tokens: 1048576, source: 'fallback' }
-    if (id.includes('gemini')) return { tokens: 1048576, source: 'fallback' }
-  }
-
-  return { tokens: 131072, source: 'fallback' }
 }
 
 export function defaultReasoningConfig(): ReasoningConfig {

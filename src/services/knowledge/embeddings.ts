@@ -34,62 +34,36 @@ export async function createTextEmbedding({ text, model }: EmbeddingRequest): Pr
   const apiKey = provider.provider.apiKey ?? ''
 
   try {
-    if (window.electronAPI?.provider?.createEmbedding) {
-      const payload = await window.electronAPI.provider.createEmbedding({
-        type: providerType,
-        apiKey,
-        baseUrl,
-        model: model.modelId,
-        text,
-      })
-      const embedding = payload?.data?.[0]?.embedding
-      if (Array.isArray(embedding)) {
-        return embedding.map((value: any) => Number(value)).filter(Number.isFinite)
-      }
-    }
-
-    if (typeof window !== 'undefined') {
-      const response = await fetch('/api/provider/create-embedding', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          type: providerType,
-          apiKey,
-          baseUrl,
-          model: model.modelId,
-          text,
-        }),
-      })
-
-      if (response.ok) {
-        const payload = await response.json()
-        const embedding = payload?.data?.[0]?.embedding
-        if (Array.isArray(embedding)) {
-          return embedding.map((value: any) => Number(value)).filter(Number.isFinite)
-        }
-      }
-    }
-
     if (providerType === 'openai' || providerType === 'openai-responses') {
-      const response = await fetch(`${baseUrl}/embeddings`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: apiKey ? `Bearer ${apiKey}` : '',
-        },
-        body: JSON.stringify({
-          model: model.modelId,
-          input: text,
-        }),
-      })
+      const endpoints = [
+        `${baseUrl}/embeddings`,
+        baseUrl.endsWith('/v1') ? `${baseUrl.replace(/\/v1$/, '')}/v1/embeddings` : `${baseUrl}/v1/embeddings`,
+      ]
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      }
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`
 
-      if (response.ok) {
-        const payload = await response.json()
-        const embedding = payload?.data?.[0]?.embedding
-        if (Array.isArray(embedding)) {
-          return embedding.map((value: any) => Number(value)).filter(Number.isFinite)
+      for (const endpoint of [...new Set(endpoints)]) {
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              model: model.modelId,
+              input: text,
+            }),
+          })
+
+          if (response.ok) {
+            const payload = await response.json()
+            const embedding = payload?.data?.[0]?.embedding
+            if (Array.isArray(embedding)) {
+              return embedding.map((value: any) => Number(value)).filter(Number.isFinite)
+            }
+          }
+        } catch {
+          // Try next endpoint variant.
         }
       }
     }

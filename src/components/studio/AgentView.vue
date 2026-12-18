@@ -1,25 +1,26 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { BookOpen, ListChecks, Map, PenLine, Wand2 } from 'lucide-vue-next'
-import { useWorkspaceUi } from '@/app'
+import { useRouter } from 'vue-router'
+import { Compass, ListChecks, Map, PenLine, Rocket, Wand2 } from 'lucide-vue-next'
+import { useStoryProject } from '@/app'
 import { useStudioAgent } from '@/composables/useStudioAgent'
 import { translatePhrase } from '@/i18n'
 import StudioViewHeader from './StudioViewHeader.vue'
 import AgentThread from './agent/AgentThread.vue'
 import AgentComposer from './agent/AgentComposer.vue'
-import AgentSidePanel from './agent/AgentSidePanel.vue'
+import AgentProjectPicker from './agent/AgentProjectPicker.vue'
 
 const emit = defineEmits<{
-  openChapter: [id: string]
+  created: [projectId: string]
 }>()
 
 const tr = translatePhrase
-const ui = useWorkspaceUi()
+const router = useRouter()
+const projectStore = useStoryProject()
 const agent = useStudioAgent()
 
-const title = computed(() => agent.activeSessionId.value
-  ? (agent.sessions.value.find(session => session.id === agent.activeSessionId.value)?.topic?.trim() || tr('New chat'))
-  : tr('Agent workspace'))
+const hasProject = computed(() => Boolean(projectStore.activeProject))
+const activeProjectName = computed(() => projectStore.activeProject?.name || '')
 
 const draft = computed({
   get: () => agent.draft.value,
@@ -37,135 +38,131 @@ const yolo = computed({
 })
 
 const isFresh = computed(() =>
-  !agent.messages.value.length && !agent.streaming.value && !agent.busy.value,
+  !agent.messages.value.length && !agent.streaming.value && !agent.busy.value && !agent.pendingQuestion.value,
 )
 
-const pendingProposalId = computed(() =>
-  agent.proposalLog.value.find(entry => entry.status === 'pending')?.id ?? null,
+const activeSessionTopic = computed(() =>
+  agent.sessions.value.find(item => item.id === agent.activeSessionId.value)?.topic?.trim() || '',
 )
 
-const quickIntents = ['Plan the whole story', 'Write the next chapter']
+const headerTitle = computed(() => {
+  if (hasProject.value && activeProjectName.value) {
+    return activeSessionTopic.value
+      ? `${activeProjectName.value} · ${activeSessionTopic.value}`
+      : activeProjectName.value
+  }
+  return activeSessionTopic.value || tr('New story')
+})
 
-const suggestions = [
-  { icon: Map, title: 'Plan the whole story', detail: 'Align the outline and chapter structure before drafting' },
-  { icon: PenLine, title: 'Write one chapter', detail: 'Generate the next chapter and review it before saving' },
-  { icon: ListChecks, title: 'Check consistency', detail: 'Compare the story bible, characters, and elements' },
-  { icon: Wand2, title: 'Revise a chapter', detail: 'Proofread or polish a specific chapter' },
-  { icon: BookOpen, title: 'Read the story bible', detail: 'Inspect the outline and current state of the book' },
+const headerMeta = computed(() => (agent.busy.value ? tr('Working') : ''))
+
+const creationSuggestions = [
+  { icon: Map, title: 'Write a mystery', detail: 'Start from the central puzzle and the reveal' },
+  { icon: Compass, title: 'Write a coming-of-age story', detail: 'Build the plan around the protagonist’s change' },
+  { icon: Rocket, title: 'Write a science fiction story', detail: 'Settle the world rules before the plot' },
+  { icon: PenLine, title: 'I have detailed settings', detail: 'I will provide characters and plot point by point' },
 ]
 
+const studioSuggestions = [
+  { icon: Map, title: 'Plan the whole story', detail: 'Align the outline and chapter structure before drafting' },
+  { icon: PenLine, title: 'Write the next chapter', detail: 'Generate the next chapter and review it before saving' },
+  { icon: ListChecks, title: 'Check consistency', detail: 'Compare the story bible, characters, and elements' },
+  { icon: Wand2, title: 'Revise a chapter', detail: 'Proofread or polish a specific chapter' },
+]
+
+const suggestions = computed(() => (hasProject.value ? studioSuggestions : creationSuggestions))
+
 onMounted(() => { void agent.loadSessions() })
+
+function send() {
+  void agent.send(id => emit('created', id))
+}
 
 function sendPrompt(text: string) {
   if (agent.busy.value) return
   agent.draft.value = text
-  void agent.send()
+  send()
 }
 
-function openView(view: 'story' | 'manuscript' | 'elements') {
-  ui.workspaceView = view
-}
-
-function openChapter(id: string) {
-  ui.workspaceChapterId = id
-  emit('openChapter', id)
+function selectProjectContext(projectId: string | null) {
+  if (agent.busy.value) return
+  void agent.newProjectSession(projectId).then(() => {
+    void router.replace(projectId ? `/workspace/${projectId}` : '/workspace')
+  })
 }
 </script>
 
 <template>
-  <div class="flex h-full min-h-0 flex-col">
-    <StudioViewHeader view="agent" :title="title" :meta="agent.busy.value ? tr('Editing story') : ''" />
+  <div class="flex h-full min-h-0 flex-col bg-surface-1">
+    <StudioViewHeader view="agent" :title="headerTitle" :meta="headerMeta" />
 
-    <div class="flex min-h-0 flex-1 overflow-hidden">
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface-1">
-        <template v-if="isFresh">
-          <div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6">
-            <div class="w-full max-w-[640px] pb-12">
-              <div class="mb-2.5 flex items-center gap-2 px-1 text-meta text-text-muted">
-                <span class="font-medium text-text-secondary">{{ tr('Agent') }}</span>
-                <span>·</span>
-                <span>{{ tr('Whole book') }}</span>
-              </div>
-
-              <AgentComposer
-                v-model:draft="draft"
-                v-model="model"
-                v-model:yolo="yolo"
-                :busy="agent.busy.value"
-                :can-send="agent.canSend.value"
-                @send="agent.send"
-                @stop="agent.stop"
-              />
-
-              <div class="mt-2 flex flex-wrap gap-1.5 px-1">
-                <button
-                  v-for="intent in quickIntents"
-                  :key="intent"
-                  type="button"
-                  class="h-8 rounded-full border border-line bg-surface-1 px-3 text-meta text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary"
-                  @click="sendPrompt(intent)"
-                >
-                  {{ tr(intent) }}
-                </button>
-              </div>
-
-              <div class="mt-5 space-y-0.5">
-                <button
-                  v-for="suggestion in suggestions"
-                  :key="suggestion.title"
-                  type="button"
-                  class="flex w-full items-start gap-3 rounded-ios px-2 py-2.5 text-left transition-colors hover:bg-surface-2"
-                  @click="sendPrompt(suggestion.title)"
-                >
-                  <component :is="suggestion.icon" :size="16" class="mt-0.5 shrink-0 text-text-muted" />
-                  <span class="min-w-0">
-                    <span class="text-caption font-medium text-text-primary">{{ tr(suggestion.title) }}</span>
-                    <span class="ml-2 text-meta text-text-muted">{{ tr(suggestion.detail) }}</span>
-                  </span>
-                </button>
-              </div>
-            </div>
+    <template v-if="isFresh">
+      <div class="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-3 sm:px-6">
+        <div class="w-full max-w-[640px] pb-8 sm:pb-12">
+          <div class="mb-2 flex items-center px-0.5">
+            <AgentProjectPicker
+              :projects="projectStore.sortedProjects"
+              :active-project="projectStore.activeProject"
+              @select="selectProjectContext"
+            />
           </div>
-        </template>
 
-        <template v-else>
-          <AgentThread
-            :messages="agent.messages.value"
-            :streaming="agent.streaming.value"
-            :reasoning="agent.reasoning.value"
-            :pending-question="agent.pendingQuestion.value"
+          <AgentComposer
+            v-model:draft="draft"
+            v-model="model"
+            v-model:yolo="yolo"
             :busy="agent.busy.value"
-            :started-at="agent.startedAt.value"
-            @answer="agent.answerQuestion"
-            @skip-question="agent.skipQuestion"
-            @accept-proposal="agent.decideProposal($event, true)"
-            @decline-proposal="agent.decideProposal($event, false)"
+            :can-send="agent.canSend.value"
+            @send="send"
+            @stop="agent.stop"
           />
-          <div class="shrink-0 px-5 pb-4 pt-1">
-            <div class="mx-auto w-full max-w-[760px]">
-              <AgentComposer
-                v-model:draft="draft"
-                v-model="model"
-                v-model:yolo="yolo"
-                :busy="agent.busy.value"
-                :can-send="agent.canSend.value"
-                @send="agent.send"
-                @stop="agent.stop"
-              />
-            </div>
-          </div>
-        </template>
-      </div>
 
-      <AgentSidePanel
-        class="hidden xl:flex"
-        :entries="agent.proposalLog.value"
-        :pending-id="pendingProposalId"
-        @accept="agent.decideProposal($event, true)"
-        @decline="agent.decideProposal($event, false)"
-        @open-view="openView"
-        @open-chapter="openChapter"
+          <div class="mt-4 space-y-0.5">
+            <button
+              v-for="suggestion in suggestions"
+              :key="suggestion.title"
+              type="button"
+              class="flex w-full items-start gap-3 rounded-ios px-2.5 py-2.5 text-left transition-colors hover:bg-surface-2"
+              @click="sendPrompt(suggestion.title)"
+            >
+              <component :is="suggestion.icon" :size="16" class="mt-0.5 shrink-0 text-text-muted" />
+              <span class="min-w-0">
+                <span class="text-caption font-medium text-text-primary">{{ tr(suggestion.title) }}</span>
+                <span class="ml-2 text-meta text-text-muted">{{ tr(suggestion.detail) }}</span>
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <template v-else>
+      <AgentThread
+        :messages="agent.messages.value"
+        :streaming="agent.streaming.value"
+        :reasoning="agent.reasoning.value"
+        :pending-question="agent.pendingQuestion.value"
+        :busy="agent.busy.value"
+        :started-at="agent.startedAt.value"
+        @answer="agent.answerQuestion"
+        @skip-question="agent.skipQuestion"
+        @accept-proposal="agent.decideProposal($event, true)"
+        @decline-proposal="agent.decideProposal($event, false)"
       />
-    </div>
+      <div class="shrink-0 px-3 pb-3 pt-1 sm:px-5 sm:pb-4">
+        <div class="mx-auto w-full max-w-[760px]">
+          <AgentComposer
+            v-model:draft="draft"
+            v-model="model"
+            v-model:yolo="yolo"
+            :busy="agent.busy.value"
+            :can-send="agent.canSend.value"
+            :placeholder="hasProject ? undefined : tr('Describe your story idea')"
+            @send="send"
+            @stop="agent.stop"
+          />
+        </div>
+      </div>
+    </template>
   </div>
 </template>

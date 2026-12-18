@@ -3,6 +3,115 @@
 @tailwind utilities;
 
 @layer base {
+
+  :root {
+    color-scheme: light;
+    --color-surface-0: 243 241 236;
+    --color-surface-1: 253 252 249;
+    --color-surface-2: 235 232 225;
+    --color-surface-3: 222 218 210;
+    --color-surface-4: 204 199 190;
+    --color-surface-5: 176 171 163;
+    --color-line: 225 221 213;
+    --color-text-primary: 28 27 25;
+    --color-text-secondary: 78 75 70;
+    --color-text-muted: 134 130 123;
+    --color-text-inverse: 253 252 249;
+    --color-accent: 49 104 216;
+    --color-accent-hover: 62 117 228;
+    --color-accent-muted: 37 86 188;
+    --color-accent-subtle: 233 240 253;
+    --color-success: 46 154 88;
+    --color-success-subtle: 232 245 237;
+    --color-warning: 214 138 24;
+    --color-warning-subtle: 252 243 227;
+    --color-danger: 214 68 62;
+    --color-danger-subtle: 252 238 237;
+
+    --app-border-panel: rgba(28, 25, 22, 0.06);
+    --app-border-faint: rgba(28, 25, 22, 0.045);
+    --app-border-hairline: rgba(28, 25, 22, 0.055);
+    --app-border-subtle: rgba(28, 25, 22, 0.08);
+    --app-border-default: rgba(28, 25, 22, 0.12);
+    --app-border-danger: rgba(214, 68, 62, 0.22);
+    --app-scrollbar: rgba(78, 75, 70, 0.16);
+    --app-scrollbar-hover: rgba(78, 75, 70, 0.3);
+    --app-selection-bg: rgba(49, 104, 216, 0.16);
+    --app-selection-fg: #1c1b19;
+    --app-focus-ring: rgba(49, 104, 216, 0.55);
+    --app-accent-glow: rgba(49, 104, 216, 0.1);
+    --app-accent-glow-strong: rgba(49, 104, 216, 0.32);
+    --app-element-mark-fg: #2556bc;
+    --app-element-mark-line: rgba(49, 104, 216, 0.5);
+    --app-inline-removed-fg: #86827b;
+    --app-inline-removed-line: rgba(134, 130, 123, 0.58);
+    --app-inline-added-bg: rgba(46, 154, 88, 0.14);
+    --app-inline-added-fg: #216e3f;
+    --app-inline-action-fg: #4e4b46;
+    --app-inline-action-hover: #1c1b19;
+    --app-composer-bg: rgba(255, 255, 255, 0.92);
+    --app-composer-border: rgba(28, 25, 22, 0.09);
+    --app-composer-shadow: 0 1px 2px rgba(28, 25, 22, 0.04), 0 8px 24px rgba(28, 25, 22, 0.05);
+    --app-canvas-shadow: 0 1px 2px rgba(28, 25, 22, 0.03), 0 10px 28px rgba(28, 25, 22, 0.045);
+    --shadow-ios: 0 1px 3px rgba(28, 25, 22, 0.06), 0 8px 24px rgba(28, 25, 22, 0.04);
+    --shadow-ios-lg: 0 4px 12px rgba(28, 25, 22, 0.08), 0 24px 56px rgba(28, 25, 22, 0.1);
+    --shadow-ios-pill: 0 1px 2px rgba(28, 25, 22, 0.08), 0 4px 12px rgba(28, 25, 22, 0.05);
+  }
+
+  .dark {
+    color-scheme: dark;
+    --color-surface-0: 16 16 18;
+    --color-surface-1: 24 24 28;
+    --color-surface-2: 34 34 39;
+    --color-surface-3: 46 46 53;
+    --color-surface-4: 64 64 73;
+    --color-surface-5: 90 90 99;
+    --color-line: 40 40 46;
+    --color-text-primary: 236 234 228;
+    --color-text-secondary: 184 181 175;
+    --color-text-muted: 128 125 120;
+    --color-text-inverse: 16 16 18;
+    --color-accent: 134 162 236;
+    --color-accent-hover: 152 178 244;
+    --color-accent-muted: 108 136 212;
+    --color-accent-subtle: 30 38 56;
+    --color-success: 116 178 136;
+    --color-success-subtle: 26 37 31;
+    --color-warning: 214 176 112;
+    --color-warning-subtle: 44 37 24;
+    --color-danger: 214 128 122;
+    --color-danger-subtle: 46 28 28;
+
+    --app-border-panel: rgba(255, 255, 255, 0.06);
+    --app-border-faint: rgba(255, 255, 255, 0.045);
+    --app-border-hairline: rgba(255, 255, 255, 0.045);
+    --app-border-subtle: rgba(255, 255, 255, 0.075);
+    --app-border-default: rgba(255, 255, 255, 0.13);
+    --app-border-danger: rgba(214, 128, 122, 0.28);
+    --app-scrollbar: rgba(255, 255, 255, 0.1);
+    --app-scrollbar-hover: rgba(255, 255, 255, 0.22);
+    --app-selection-bg: rgba(134, 162, 236, 0.28);
+    --app-selection-fg: #eceae4;
+    --app-focus-ring: rgba(134, 162, 236, 0.6);
+    --app-accent-glow: rgba(134, 162, 236, 0.12);
+    --app-accent-glow-strong: rgba(134, 162, 236, 0.36);
+    --app-element-mark-fg: #a6bdf2;
+    --app-element-mark-line: rgba(134, 162, 236, 0.55);
+    --app-inline-removed-fg: #807d78;
+    --app-inline-removed-line: rgba(128, 125, 120, 0.58);
+    --app-inline-added-bg: rgba(116, 178, 136, 0.16);
+    --app-inline-added-fg: #90ce9f;
+    --app-inline-action-fg: #b8b5af;
+    --app-inline-action-hover: #eceae4;
+    --app-composer-bg: rgba(33, 33, 38, 0.92);
+    --app-composer-border: rgba(255, 255, 255, 0.085);
+    --app-composer-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(0, 0, 0, 0.32);
+    --app-canvas-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 12px 32px rgba(0, 0, 0, 0.42);
+    --shadow-ios: 0 1px 3px rgba(0, 0, 0, 0.42), 0 8px 24px rgba(0, 0, 0, 0.32);
+    --shadow-ios-lg: 0 4px 12px rgba(0, 0, 0, 0.5), 0 24px 56px rgba(0, 0, 0, 0.48);
+    --shadow-ios-pill: 0 1px 2px rgba(0, 0, 0, 0.42), 0 4px 12px rgba(0, 0, 0, 0.28);
+  }
+
   * {
     box-sizing: border-box;
   }
@@ -19,12 +128,12 @@
   }
 
   ::selection {
-    background: rgba(0, 122, 255, 0.18);
-    color: #1c1c1e;
+    background: var(--app-selection-bg);
+    color: var(--app-selection-fg);
   }
 
   :focus-visible {
-    outline: 2px solid rgba(0, 122, 255, 0.6);
+    outline: 2px solid var(--app-focus-ring);
     outline-offset: 2px;
   }
 
@@ -49,8 +158,8 @@
   .surface-2 { @apply bg-surface-2; }
   .surface-3 { @apply bg-surface-3; }
 
-  .border-subtle { border-color: rgba(0, 0, 0, 0.08); }
-  .border-default { border-color: rgba(0, 0, 0, 0.12); }
+  .border-subtle { border-color: var(--app-border-subtle); }
+  .border-default { border-color: var(--app-border-default); }
 
   .text-primary { @apply text-text-primary; }
   .text-secondary { @apply text-text-secondary; }
@@ -82,7 +191,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    border-bottom: 1px solid var(--app-border-hairline);
     @apply bg-surface-1;
     padding: 0.875rem 1.5rem;
   }
@@ -112,7 +221,7 @@
   .app-content::-webkit-scrollbar-thumb {
     border: 3px solid transparent;
     border-radius: 999px;
-    background: rgba(60, 60, 67, 0.24);
+    background: var(--app-scrollbar);
     background-clip: padding-box;
   }
 
@@ -121,13 +230,13 @@
   }
 
   .app-panel {
-    border: 1px solid rgba(0, 0, 0, 0.04);
+    border: 1px solid var(--app-border-panel);
     border-radius: 22px;
     @apply bg-surface-1 shadow-ios;
   }
 
   .app-panel-header {
-    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    border-bottom: 1px solid var(--app-border-hairline);
     padding: 1rem 1.25rem;
   }
 
@@ -157,7 +266,7 @@
   }
 
   .app-subpanel {
-    border: 1px solid rgba(0, 0, 0, 0.05);
+    border: 1px solid var(--app-border-faint);
     border-radius: 18px;
     @apply bg-surface-1;
   }
@@ -185,10 +294,14 @@
     @apply bg-danger-subtle text-danger;
   }
 
+  .app-masked-input {
+    -webkit-text-security: disc;
+  }
+
   .app-textarea {
     width: 100%;
     min-height: 44px;
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    border: 1px solid var(--app-border-subtle);
     border-radius: 22px;
     @apply bg-surface-1 text-body text-text-primary;
     padding: 0.75rem 1rem;
@@ -202,11 +315,11 @@
 
   .app-textarea:focus {
     @apply border-accent/50;
-    box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.10);
+    box-shadow: 0 0 0 4px var(--app-accent-glow);
   }
 
   .app-toolbar-pill {
-    border: 1px solid rgba(0, 0, 0, 0.06);
+    border: 1px solid var(--app-border-hairline);
     border-radius: 999px;
     @apply bg-surface-2;
     padding: 0.25rem;
@@ -221,42 +334,27 @@
   }
 
   .app-danger-panel {
-    border: 1px solid rgba(255, 59, 48, 0.22);
+    border: 1px solid var(--app-border-danger);
     border-radius: 22px;
     @apply bg-danger-subtle;
   }
 
-  /* One 48px control row per primary view; nothing else sits above the content.
-     It doubles as the Electron title bar: drag from the empty stretches,
-     interact with everything else. */
+  /* Studio header bar: transparent over surface-0, sitting above the floating canvas. */
   .studio-row {
     min-height: 48px;
     max-height: 48px;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-    -webkit-app-region: drag;
-    @apply bg-surface-1;
-  }
-
-  .studio-row button,
-  .studio-row input,
-  .studio-row textarea,
-  .studio-row nav,
-  .studio-row .capsule,
-  .studio-row [data-no-drag] {
-    -webkit-app-region: no-drag;
+    background: transparent;
   }
 
   .app-drawer {
-    border-left: 1px solid rgba(0, 0, 0, 0.06);
+    border-left: 1px solid var(--app-border-hairline);
     @apply bg-surface-0 shadow-ios-lg;
-    border-top-left-radius: 28px;
-    border-bottom-left-radius: 28px;
   }
 
   .app-drawer-header {
-    border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+    border-bottom: 1px solid var(--app-border-hairline);
     @apply bg-surface-1;
-    padding: 1.5rem 1.25rem 0;
+    padding: calc(0.75rem + env(safe-area-inset-top)) 1rem 0.75rem;
   }
 
   .app-drawer-body {
@@ -267,22 +365,22 @@
   .element-mark {
     cursor: pointer;
     border-radius: 3px;
-    color: #0062cc;
+    color: var(--app-element-mark-fg);
     text-decoration-line: underline;
     text-decoration-style: dashed;
-    text-decoration-color: rgba(0, 122, 255, 0.55);
+    text-decoration-color: var(--app-element-mark-line);
     text-underline-offset: 3px;
     transition: background-color 120ms ease;
   }
 
   .element-mark:hover,
   .element-mark:focus-visible {
-    background: rgba(0, 122, 255, 0.10);
+    background: var(--app-accent-glow);
     outline: none;
   }
 
   .element-mark:focus-visible {
-    box-shadow: 0 0 0 2px rgba(0, 122, 255, 0.35);
+    box-shadow: 0 0 0 2px var(--app-accent-glow-strong);
   }
 
   .editor-surface .editor-paragraph {
@@ -301,8 +399,14 @@
   .editor-surface .inline-copilot-host {
     position: relative;
     z-index: 1;
-    width: 80%;
+    width: 100%;
     margin: 8px 0;
+  }
+
+  @media (min-width: 640px) {
+    .editor-surface .inline-copilot-host {
+      width: 80%;
+    }
   }
 
   /* Inline review: VS Code-style marks in the prose, no panel or block card. */
@@ -310,16 +414,16 @@
   .editor-surface .inline-review-removed,
   .proofreview-removed {
     padding-right: 0.2em;
-    color: #8a8a8e;
+    color: var(--app-inline-removed-fg);
     text-decoration: line-through;
-    text-decoration-color: rgba(138, 138, 142, 0.6);
+    text-decoration-color: var(--app-inline-removed-line);
   }
 
   .editor-surface .inline-review-added,
   .proofreview-added {
     border-radius: 2px;
-    background: rgba(52, 199, 89, 0.16);
-    color: #1c7c3a;
+    background: var(--app-inline-added-bg);
+    color: var(--app-inline-added-fg);
   }
 
   /* The only review chrome: one text row floating at the active hunk. */
@@ -338,13 +442,13 @@
     border: 0;
     background: transparent;
     padding: 0;
-    color: #3c3c43;
+    color: var(--app-inline-action-fg);
     font: inherit;
     cursor: pointer;
   }
 
   .inline-diff-action:hover {
-    color: #1c1c1e;
+    color: var(--app-inline-action-hover);
   }
 
   .inline-diff-action:focus-visible {
@@ -356,7 +460,7 @@
   }
 
   .app-drawer-footer {
-    border-top: 1px solid rgba(0, 0, 0, 0.06);
+    border-top: 1px solid var(--app-border-hairline);
     @apply bg-surface-1;
     padding: 0.875rem 1.25rem;
   }
@@ -364,7 +468,7 @@
   .settings-panel {
     position: relative;
     overflow: hidden;
-    border: 1px solid rgba(0, 0, 0, 0.04);
+    border: 1px solid var(--app-border-panel);
     border-radius: 22px;
     @apply bg-surface-1 shadow-ios;
     padding: 1.25rem;
@@ -382,7 +486,7 @@
 
   .capsule {
     display: inline-flex;
-    min-height: 36px;
+    height: 36px;
     align-items: center;
     justify-content: center;
     gap: 0.375rem;
@@ -426,10 +530,10 @@
   }
 
   .composer {
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    border: 1px solid var(--app-border-subtle);
     border-radius: 24px;
     @apply bg-surface-1;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+    box-shadow: var(--app-composer-shadow);
     transition: border-color 150ms ease, box-shadow 150ms ease;
   }
 
@@ -440,7 +544,7 @@
 
   .composer:focus-within {
     @apply border-accent/50;
-    box-shadow: 0 0 0 4px rgba(0, 122, 255, 0.10);
+    box-shadow: 0 0 0 4px var(--app-accent-glow);
   }
 
   @media (max-width: 720px) {

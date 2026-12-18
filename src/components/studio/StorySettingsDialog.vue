@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import BaseDialog from '@/components/ui/BaseDialog.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSegmented from '@/components/ui/BaseSegmented.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import { useStoryProject, useWritingStyleLibrary, buildWritingStyleSnapshot } from '@/app'
@@ -21,24 +22,28 @@ const project = computed(() => projectStore.activeProject)
 
 const form = reactive({
   genre: 'literary',
-  chapterCount: 8,
+  chapterCount: '12',
   writingFormat: 'plaintext' as 'plaintext' | 'markdown',
   language: 'English',
   styleId: 'default',
+  styleNote: '',
 })
 
 const genreOptions = ['fantasy', 'sci-fi', 'romance', 'mystery', 'thriller', 'historical', 'literary', 'horror', 'adventure']
   .map(genre => ({ label: genre, value: genre }))
 
-const chapterOptions = [4, 8, 12, 16, 24, 32].map(count => ({ label: String(count), value: String(count) }))
+const chapterPresets = computed(() => [
+  { label: tr('Open-ended'), value: '0' },
+  { label: '8', value: '8' },
+  { label: '12', value: '12' },
+  { label: '24', value: '24' },
+  { label: '48', value: '48' },
+])
 
-const languageOptions = [
-  { label: '中文', value: '中文' },
-  { label: 'English', value: 'English' },
-]
+const languagePresets = ['中文', 'English', '日本語']
 
 const styleOptions = computed(() => [
-  { label: tr('Default (No Reference)'), value: 'default' },
+  { label: tr('Default'), value: 'default' },
   ...styles.styles.map(style => ({ label: style.name, value: style.id })),
 ])
 
@@ -46,28 +51,36 @@ function hydrate() {
   const value = project.value
   if (!value) return
   form.genre = value.genre || 'literary'
-  form.chapterCount = value.chapterConfig?.maxChapters ?? value.chapterCount ?? 8
+  form.chapterCount = String(value.chapterConfig?.maxChapters ?? value.chapterCount ?? 8)
   form.writingFormat = value.writingFormat ?? 'plaintext'
   form.language = value.language || '中文'
   form.styleId = value.styleId || 'default'
+  form.styleNote = value.styleId && value.styleId !== 'default' ? '' : value.style || ''
 }
 
 watch(() => props.modelValue, open => { if (open) hydrate() })
 watch(project, () => { if (props.modelValue) hydrate() })
+
+function resolveChapterCount(): number {
+  const parsed = Number(form.chapterCount)
+  if (!Number.isFinite(parsed) || parsed < 0) return 0
+  return Math.min(9999, Math.trunc(parsed))
+}
 
 async function save() {
   const value = project.value
   if (!value || saving.value) return
   saving.value = true
   try {
+    const chapterCount = resolveChapterCount()
     const style = styles.getStyleById(form.styleId)
-    const resolvedStyle = styles.resolveStyleContent(form.styleId) || value.style
+    const resolvedStyle = styles.resolveStyleContent(form.styleId) || form.styleNote.trim() || value.style
     await projectStore.updateProject(value.id, {
       genre: form.genre,
-      chapterCount: form.chapterCount,
-      chapterConfig: { maxChapters: form.chapterCount },
+      chapterCount,
+      chapterConfig: { maxChapters: chapterCount },
       writingFormat: form.writingFormat,
-      language: form.language,
+      language: form.language.trim() || value.language,
       styleId: form.styleId,
       style: resolvedStyle,
       writingStyleSnapshot: buildWritingStyleSnapshot(style, resolvedStyle),
@@ -88,39 +101,81 @@ async function save() {
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div v-if="project" class="space-y-4">
-      <div>
-        <p class="mb-1.5 text-caption font-medium text-text-secondary">{{ tr('Genre') }}</p>
-        <BaseSegmented
-          :model-value="form.genre"
-          :options="genreOptions"
-          @update:model-value="form.genre = $event"
+      <div class="grid gap-3 sm:grid-cols-2">
+        <BaseInput
+          v-model="form.genre"
+          :label="tr('Genre')"
+          :placeholder="tr('e.g., fantasy, mystery, slice of life')"
+          list="story-genre-options"
         />
+        <BaseSelect v-model="form.styleId" :options="styleOptions" :label="tr('Writing style')" />
       </div>
+      <datalist id="story-genre-options">
+        <option v-for="option in genreOptions" :key="option.value" :value="option.value" />
+      </datalist>
 
-      <div>
-        <p class="mb-1.5 text-caption font-medium text-text-secondary">{{ tr('Chapters') }}</p>
-        <BaseSegmented
-          :model-value="String(form.chapterCount)"
-          :options="chapterOptions"
-          @update:model-value="form.chapterCount = Number($event)"
-        />
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div>
+          <BaseInput
+            :label="tr('Chapters')"
+            type="number"
+            min="0"
+            :model-value="form.chapterCount"
+            @update:model-value="form.chapterCount = $event"
+          />
+          <div class="mt-1.5 flex flex-wrap gap-1.5">
+            <button
+              v-for="preset in chapterPresets"
+              :key="preset.value"
+              type="button"
+              class="capsule h-7 px-2.5 text-2xs"
+              :class="form.chapterCount === preset.value ? 'capsule--active' : 'bg-surface-2'"
+              @click="form.chapterCount = preset.value"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <BaseInput
+            :label="tr('Language')"
+            :model-value="form.language"
+            @update:model-value="form.language = $event"
+          />
+          <div class="mt-1.5 flex flex-wrap gap-1.5">
+            <button
+              v-for="preset in languagePresets"
+              :key="preset"
+              type="button"
+              class="capsule h-7 px-2.5 text-2xs"
+              :class="form.language === preset ? 'capsule--active' : 'bg-surface-2'"
+              @click="form.language = preset"
+            >
+              {{ preset }}
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="grid gap-3 sm:grid-cols-2">
-        <BaseSelect v-model="form.styleId" :options="styleOptions" :label="tr('Writing style')" />
-        <BaseSelect v-model="form.language" :options="languageOptions" :label="tr('Language')" />
-      </div>
-
-      <div>
-        <p class="mb-1.5 text-caption font-medium text-text-secondary">{{ tr('Writing format') }}</p>
-        <BaseSegmented
-          :model-value="form.writingFormat"
-          :options="[
-            { label: tr('Plain text'), value: 'plaintext' },
-            { label: 'Markdown', value: 'markdown' },
-          ]"
-          @update:model-value="form.writingFormat = $event as 'plaintext' | 'markdown'"
+        <BaseInput
+          :label="tr('Custom style')"
+          :model-value="form.styleNote"
+          :placeholder="tr('e.g. first person, terse sentences')"
+          @update:model-value="form.styleNote = $event"
         />
+        <div>
+          <p class="mb-1.5 text-caption font-medium text-text-secondary">{{ tr('Writing format') }}</p>
+          <BaseSegmented
+            :model-value="form.writingFormat"
+            :options="[
+              { label: tr('Plain text'), value: 'plaintext' },
+              { label: 'Markdown', value: 'markdown' },
+            ]"
+            @update:model-value="form.writingFormat = $event as 'plaintext' | 'markdown'"
+          />
+        </div>
       </div>
     </div>
 

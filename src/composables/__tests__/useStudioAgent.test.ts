@@ -3,6 +3,7 @@ import { effectScope } from 'vue'
 
 const mocks = vi.hoisted(() => ({
   turn: null as null | ((options: any) => Promise<any>),
+  creationTurn: null as null | ((options: any) => Promise<any>),
   saveConversation: vi.fn(async (_key: string, _messages: any[]) => true),
   renameSession: vi.fn(async () => undefined),
   listHistory: vi.fn(async () => [{
@@ -19,41 +20,100 @@ const mocks = vi.hoisted(() => ({
   loadConversation: vi.fn(async (): Promise<any[]> => []),
   createSession: vi.fn(async () => ({ id: 'session-1', storageKey: 'studio-agent.__session__.session-1' })),
   deleteSession: vi.fn(async () => true),
+  listCreationHistory: vi.fn(async (): Promise<any[]> => []),
+  loadCreationConversation: vi.fn(async (): Promise<any[]> => []),
+  deleteCreationSession: vi.fn(async () => true),
+  adoptSession: vi.fn(async (_projectId: string, _dir: string | undefined, topic: string) => ({
+    id: 'adopted-1',
+    scopeKey: 'studio-agent',
+    storageKey: 'studio-agent.__session__.adopted-1',
+    category: 'agent',
+    event: 'chat',
+    topic,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    messageCount: 2,
+  })),
   applyProposal: vi.fn(async () => undefined),
+  projectStore: null as null | { activeProject: any; setActiveProject: (id: string | null) => void },
 }))
 
 vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }),
 }))
 
+vi.mock('@/i18n', () => ({
+  translatePhrase: (source: string) => source,
+}))
+
 vi.mock('@/app', async () => {
   const { reactive } = await import('vue')
+  const defaultProject = {
+    id: 'project-1',
+    name: 'Test',
+    directoryPath: '',
+    chapters: [{
+      index: 0,
+      title: 'Chapter 1',
+      content: '',
+      outline: { objective: '', conflict: '', keyEvents: [], characterActions: [], infoReveals: [], endingHook: '' },
+    }],
+    elements: [],
+    characters: [],
+  }
   const project = reactive({
-    activeProject: {
-      id: 'project-1',
-      directoryPath: '',
-      chapters: [{
-        index: 0,
-        title: 'Chapter 1',
-        content: '',
-        outline: { objective: '', conflict: '', keyEvents: [], characterActions: [], infoReveals: [], endingHook: '' },
-      }],
-      elements: [],
-      characters: [],
+    activeProject: defaultProject as any,
+    projects: [defaultProject] as any[],
+    setActiveProject(id: string | null) {
+      if (!id) {
+        project.activeProject = null
+        return
+      }
+      const existing = project.projects.find(item => item.id === id)
+      if (existing) {
+        project.activeProject = existing
+      } else {
+        const created = { ...defaultProject, id, name: 'Adopted Story' }
+        project.projects.push(created)
+        project.activeProject = created
+      }
+    },
+    resetProjects() {
+      project.projects = [defaultProject]
+      project.activeProject = defaultProject
     },
   })
+  mocks.projectStore = project
   const ui = reactive({ vibeModelRef: '', agentYoloMode: false })
   return {
     useStoryProject: () => project,
     useWorkspaceUi: () => ui,
-    useAgentConversations: () => ({
-      listHistory: mocks.listHistory,
-      loadConversation: mocks.loadConversation,
-      saveConversation: mocks.saveConversation,
-      createSession: mocks.createSession,
-      renameSession: mocks.renameSession,
-      deleteSession: mocks.deleteSession,
-    }),
+    useAgentConversations: (options?: { scopeKey?: string; global?: boolean }) => options?.scopeKey === 'story-creation'
+      ? {
+          listHistory: mocks.listCreationHistory,
+          listHistoryFor: mocks.listCreationHistory,
+          loadConversation: mocks.loadCreationConversation,
+          saveConversation: mocks.saveConversation,
+          createSession: mocks.createSession,
+          createSessionFor: mocks.createSession,
+          renameSession: mocks.renameSession,
+          deleteSession: mocks.deleteCreationSession,
+          deleteSessionFor: mocks.deleteCreationSession,
+          adoptSession: mocks.adoptSession,
+        }
+      : {
+          listHistory: mocks.listHistory,
+          listHistoryFor: mocks.listHistory,
+          loadConversation: mocks.loadConversation,
+          saveConversation: mocks.saveConversation,
+          createSession: mocks.createSession,
+          createSessionFor: mocks.createSession,
+          renameSession: mocks.renameSession,
+          deleteSession: mocks.deleteSession,
+          deleteSessionFor: mocks.deleteSession,
+          adoptSession: mocks.adoptSession,
+        },
+    runStoryCreationAgent: (options: any) => mocks.creationTurn!(options),
     runStudioAgentTurn: (options: any) => mocks.turn!(options),
     decodeProviderModelRef: () => null,
     toChatMessages: (list: any[]) => list.map(item => ({ role: item.role, content: item.content })),
@@ -79,11 +139,30 @@ async function flush() {
 
 describe('useStudioAgent', () => {
   beforeEach(() => {
+    (mocks.projectStore as any)?.resetProjects()
     resetStudioAgentState()
     mocks.saveConversation.mockClear()
     mocks.renameSession.mockClear()
-    mocks.listHistory.mockClear()
+    mocks.listHistory.mockReset()
+    mocks.listHistory.mockResolvedValue([{
+      id: 'session-1',
+      scopeKey: 'studio-agent',
+      storageKey: 'studio-agent.__session__.session-1',
+      category: 'agent',
+      event: 'chat',
+      topic: '',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messageCount: 0,
+    }])
     mocks.loadConversation.mockClear()
+    mocks.deleteSession.mockClear()
+    mocks.listCreationHistory.mockReset()
+    mocks.listCreationHistory.mockResolvedValue([])
+    mocks.loadCreationConversation.mockReset()
+    mocks.loadCreationConversation.mockResolvedValue([])
+    mocks.deleteCreationSession.mockClear()
+    mocks.adoptSession.mockClear()
     mocks.applyProposal.mockClear()
   })
 
@@ -286,6 +365,190 @@ describe('useStudioAgent', () => {
     expect(agent.messages.value[1].proposals?.[0].status).toBe('failed')
     expect(agent.messages.value[1].proposals?.[0].error).toBe('disk full')
     expect(agent.proposalLog.value[0].status).toBe('failed')
+
+    scope.stop()
+  })
+
+  it('hands off the creation conversation directly into the newly created project', async () => {
+    mocks.projectStore?.setActiveProject(null)
+    mocks.creationTurn = async (options: any) => {
+      options.onToolStatus({ callId: 'c1', name: 'create_story', status: 'running' })
+      options.onToolStatus({ callId: 'c1', name: 'create_story', status: 'success' })
+      return {
+        project: { id: 'project-new', name: 'Rainy Night', directoryPath: '' },
+        content: 'Created Rainy Night.',
+      }
+    }
+    mocks.turn = async (options: any) => {
+      expect(options.history).toHaveLength(2)
+      expect(options.history[0].content).toBe('Write a cozy slice of life')
+      expect(options.history[1].content).toBe('Created Rainy Night.')
+      return { content: 'Updated chapter 1.', messages: [] }
+    }
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    agent.draft.value = 'Write a cozy slice of life'
+    const createdIds: string[] = []
+    await agent.send(id => createdIds.push(id))
+    await flush()
+
+    expect(createdIds).toEqual(['project-new'])
+    expect(mocks.adoptSession).toHaveBeenCalledWith(
+      'project-new',
+      '',
+      'Write a cozy slice of life',
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'user', content: 'Write a cozy slice of life' }),
+        expect.objectContaining({ role: 'assistant', content: 'Created Rainy Night.' }),
+      ]),
+    )
+    expect(mocks.projectStore?.activeProject?.id).toBe('project-new')
+    expect(agent.activeSessionId.value).toBe('adopted-1')
+    expect(agent.messages.value).toHaveLength(2)
+
+    // Subsequent turn in the same thread inherits the full creation context
+    agent.draft.value = 'Adjust chapter 1'
+    await agent.send()
+    expect(agent.messages.value).toHaveLength(4)
+    expect(agent.messages.value[3].content).toBe('Updated chapter 1.')
+
+    scope.stop()
+  })
+
+  it('migrates legacy completed creation sessions to their matching project', async () => {
+    mocks.projectStore?.setActiveProject('project-1')
+    mocks.listCreationHistory.mockResolvedValueOnce([{
+      id: 'legacy-1',
+      scopeKey: 'story-creation',
+      storageKey: 'story-creation.__session__.legacy-1',
+      category: 'agent',
+      event: 'chat',
+      topic: 'Create yuri novel',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messageCount: 2,
+    }])
+    mocks.loadCreationConversation.mockResolvedValueOnce([
+      { id: 'u1', role: 'user', content: 'Create yuri novel', timestamp: new Date().toISOString() },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'Created 《Test》.',
+        toolStatuses: [{ id: 't1', name: 'create_story', status: 'success' }],
+        timestamp: new Date().toISOString(),
+      },
+    ])
+
+    const scope = effectScope()
+    scope.run(() => useStudioAgent())
+    await flush()
+
+    expect(mocks.adoptSession).toHaveBeenCalledWith(
+      'project-1',
+      '',
+      'Create yuri novel',
+      expect.arrayContaining([
+        expect.objectContaining({ role: 'user', content: 'Create yuri novel' }),
+      ]),
+    )
+    expect(mocks.deleteCreationSession).toHaveBeenCalledWith('legacy-1')
+
+    scope.stop()
+  })
+
+  it('switches projects when selecting or creating a session under another project group', async () => {
+    mocks.projectStore?.setActiveProject('project-2')
+    mocks.projectStore?.setActiveProject('project-1')
+    mocks.listHistory.mockResolvedValue([
+      {
+        id: 'session-p2',
+        scopeKey: 'studio-agent',
+        storageKey: 'studio-agent.__session__.session-p2',
+        category: 'agent',
+        event: 'chat',
+        topic: 'Book Two chat',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        messageCount: 1,
+      },
+    ])
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    await agent.selectProjectSession('project-2', 'session-p2')
+    await flush()
+
+    expect(mocks.projectStore?.activeProject?.id).toBe('project-2')
+    expect(agent.activeSessionId.value).toBe('session-p2')
+    expect(agent.sessionsByProject.value['project-2']).toHaveLength(1)
+
+    await agent.newProjectSession(null)
+    await flush()
+    expect(mocks.projectStore?.activeProject).toBeNull()
+
+    scope.stop()
+  })
+
+  it('defers creating a project session until the first message is sent', async () => {
+    mocks.turn = async () => ({ content: 'First reply.', messages: [] })
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    mocks.createSession.mockClear()
+    mocks.saveConversation.mockClear()
+
+    await agent.newSession()
+    expect(agent.activeSessionId.value).toBeNull()
+    expect(agent.messages.value).toEqual([])
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.saveConversation).not.toHaveBeenCalled()
+
+    agent.draft.value = 'Start a brand new thread'
+    await agent.send()
+
+    expect(mocks.createSession).toHaveBeenCalledTimes(1)
+    expect(mocks.saveConversation).toHaveBeenCalled()
+    expect(agent.messages.value).toHaveLength(2)
+
+    scope.stop()
+  })
+
+  it('persists and restores agent todoItems on messages', async () => {
+    mocks.turn = async (options: any) => {
+      options.onTodoList?.([
+        { id: '1', title: 'Inspect characters', status: 'done' },
+        { id: '2', title: 'Draft chapter 1', status: 'in_progress' },
+      ])
+      return {
+        content: 'Checklist done.',
+        messages: [],
+        todoItems: [
+          { id: '1', title: 'Inspect characters', status: 'done' },
+          { id: '2', title: 'Draft chapter 1', status: 'done' },
+        ],
+      }
+    }
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    agent.draft.value = 'Plan and write'
+    await agent.send()
+
+    expect(agent.messages.value[1].todoItems).toEqual([
+      { id: '1', title: 'Inspect characters', status: 'done' },
+      { id: '2', title: 'Draft chapter 1', status: 'done' },
+    ])
+    const calls = mocks.saveConversation.mock.calls
+    const stored = calls[calls.length - 1][1]
+    expect(stored[1].todoItems).toHaveLength(2)
 
     scope.stop()
   })

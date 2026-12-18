@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/services/agent/loop', () => ({ runAgentLoop: mocks.loop }))
 vi.mock('@/app/data', () => ({
   useStoryProject: () => ({ updateProject: vi.fn() }),
+  useWritingStyleLibrary: () => ({ styles: [] }),
 }))
 vi.mock('@/services/pipeline/chapterGeneration', () => ({
   generateChapterDraft: mocks.generateChapterDraft,
@@ -44,6 +45,7 @@ async function startTurn(options: {
   project?: StoryProject
   getProject?: () => StoryProject
   signal?: AbortSignal
+  onTodoList?: (items: any[]) => void
   onProposal?: (proposal: any) => Promise<any>
 } = {}) {
   const project = options.project ?? makeProject()
@@ -58,6 +60,7 @@ async function startTurn(options: {
     project,
     getProject: options.getProject ?? (() => project),
     signal: options.signal,
+    onTodoList: options.onTodoList,
     onProposal: options.onProposal,
   })
   return captured
@@ -82,6 +85,7 @@ describe('runStudioAgentTurn tool results', () => {
 
     const write = await request.executeTool({ id: '2', name: 'propose_story_bible', arguments: { theme: 'Grief' } })
     expect(JSON.parse(write.content)).toMatchObject({ ok: true, accepted: true, applied: true })
+    expect(onProposal).toHaveBeenCalledWith(expect.objectContaining({ kind: 'set_bible', theme: 'Grief' }), '2')
 
     const after = await request.executeTool({ id: '3', name: 'read_story_bible', arguments: {} })
     expect(after.content).toContain('Theme: Grief')
@@ -126,5 +130,59 @@ describe('runStudioAgentTurn tool results', () => {
     expect(parsed.cancelled).toBe(true)
     expect(parsed.error).toMatchObject({ tool: 'write_chapter_draft', code: 'user_aborted' })
     expect(parsed.error.message).toContain('stopped the run')
+  })
+
+  it('executes targeted edit_chapter_content and reports missing matches cleanly', async () => {
+    const onProposal = vi.fn(async () => ({ accepted: true }))
+    const request = await startTurn({ onProposal })
+
+    const missing = await request.executeTool({
+      id: 'e1',
+      name: 'edit_chapter_content',
+      arguments: { chapterIndex: 1, edits: [{ oldText: 'Not here', newText: 'Replaced' }] },
+    })
+    expect(JSON.parse(missing.content).error).toMatchObject({ code: 'text_not_found' })
+    expect(onProposal).not.toHaveBeenCalled()
+
+    const ok = await request.executeTool({
+      id: 'e2',
+      name: 'edit_chapter_content',
+      arguments: { chapterIndex: 1, edits: [{ oldText: 'Old', newText: 'Fresh' }] },
+    })
+    expect(JSON.parse(ok.content)).toMatchObject({ ok: true, accepted: true, applied: true, edits: 1 })
+    expect(onProposal).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'edit_chapter_content',
+      chapterIndex: 1,
+      content: 'Fresh prose',
+    }), 'e2')
+  })
+
+  it('tracks update_todolist updates and surfaces validation errors', async () => {
+    const onTodoList = vi.fn()
+    const request = await startTurn({ onTodoList })
+
+    const invalid = await request.executeTool({
+      id: 't1',
+      name: 'update_todolist',
+      arguments: { items: [] },
+    })
+    expect(JSON.parse(invalid.content).error).toMatchObject({ code: 'invalid_arguments' })
+    expect(onTodoList).not.toHaveBeenCalled()
+
+    const valid = await request.executeTool({
+      id: 't2',
+      name: 'update_todolist',
+      arguments: {
+        items: [
+          { id: '1', title: 'Update outline', status: 'done' },
+          { id: '2', title: 'Rewrite chapter 1', status: 'in_progress' },
+        ],
+      },
+    })
+    expect(JSON.parse(valid.content)).toMatchObject({ ok: true, total: 2, done: 1, inProgress: '2' })
+    expect(onTodoList).toHaveBeenCalledWith([
+      { id: '1', title: 'Update outline', status: 'done', notes: undefined },
+      { id: '2', title: 'Rewrite chapter 1', status: 'in_progress', notes: undefined },
+    ])
   })
 })

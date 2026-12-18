@@ -34,6 +34,8 @@ export async function runChapterPlanningWorkflow(
   onProgress?.('Estimating chapter count and planning titles...')
   onToken?.('\n\n[Planning] Chapter Title Planning\n')
   const chapterCount = resolveChapterCount(project.chapterCount)
+  // Open-ended projects have no batch plan; chapters get planned as they are added.
+  if (!chapterCount) return project.chapters
   const titleBatchSize = 50
 
   const knowledgeBases = getLinkedKnowledgeBases(project)

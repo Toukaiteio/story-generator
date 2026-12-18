@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ChevronDown, Plus, Search, Shapes } from 'lucide-vue-next'
+import { ChevronDown, Plus, Shapes } from 'lucide-vue-next'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSegmented from '@/components/ui/BaseSegmented.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
+import SearchField from '@/components/ui/SearchField.vue'
 import BaseDropdown from '@/components/ui/BaseDropdown.vue'
 import type { DropdownItem } from '@/components/ui/dropdown'
 import AliasInput from './AliasInput.vue'
@@ -87,7 +88,7 @@ watch(chapters, () => {
 function openChapter(chapterId: string) {
   if (!chapterId) return
   ui.workspaceChapterId = chapterId
-  ui.workspaceView = 'manuscript'
+  ui.workspaceView = 'write'
 }
 
 function setTimeline(value: number) {
@@ -246,28 +247,28 @@ const headerActions = computed<DropdownItem[]>(() => [
         @update:view="emit('switchView', $event)"
       >
         <template #actions>
-          <div class="flex shrink-0 items-center gap-1.5">
-            <BaseInput
-              v-model="search"
-              class="w-44"
-              :icon="Search"
-              :placeholder="tr('Search elements')"
-            />
-            <BaseDropdown :items="kindMenu" :width="180">
-              <template #trigger>
-                <div class="capsule h-9 gap-1.5 px-3">
-                  <span>{{ kindOptions.find(option => option.value === kindFilter)?.label }}</span>
-                  <ChevronDown :size="13" class="text-text-muted" />
-                </div>
-              </template>
-            </BaseDropdown>
-            <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" @click="adding = !adding">
-              <Plus :size="16" />
-              <span>{{ tr('New element') }}</span>
-            </button>
-          </div>
+          <button class="app-key-action h-8 min-h-8 gap-1.5 px-3 text-meta" @click="adding = !adding">
+            <Plus :size="15" />
+            <span>{{ tr('New element') }}</span>
+          </button>
         </template>
       </StudioViewHeader>
+
+      <div class="flex flex-wrap items-center gap-2 px-4 pt-3">
+        <SearchField
+          v-model="search"
+          class="min-w-[160px] flex-1 sm:max-w-xs"
+          :placeholder="tr('Search elements')"
+        />
+        <BaseDropdown :items="kindMenu" :width="180">
+          <template #trigger>
+            <div class="capsule h-9 gap-1.5 bg-surface-2 px-3">
+              <span>{{ kindOptions.find(option => option.value === kindFilter)?.label }}</span>
+              <ChevronDown :size="13" class="text-text-muted" />
+            </div>
+          </template>
+        </BaseDropdown>
+      </div>
 
       <div v-if="timelineOpen" class="mx-4 mt-3 rounded-ios bg-surface-2/70 px-4 py-2.5">
         <div class="flex items-center justify-between gap-2">
@@ -318,13 +319,13 @@ const headerActions = computed<DropdownItem[]>(() => [
         <BaseSegmented v-model="newKind" size="sm" :options="kindChips.map(kind => ({ label: tr(kind), value: kind }))" />
         <BaseInput
           v-model="newName"
-          class="max-w-60"
+          class="w-full sm:max-w-60"
           :placeholder="tr('Name')"
           @keydown.enter="addElement"
         />
         <AliasInput
           v-model="newAliases"
-          class="w-56"
+          class="w-full sm:w-56"
           :name="newName"
           :placeholder="tr('Add alias')"
         />
@@ -333,8 +334,8 @@ const headerActions = computed<DropdownItem[]>(() => [
         </BaseButton>
       </div>
 
-      <div class="mt-3 min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-5">
-        <div class="grid auto-rows-min grid-cols-[repeat(auto-fill,minmax(228px,1fr))] content-start gap-2.5">
+      <div class="mt-3 min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-3 sm:pt-5">
+        <div class="grid auto-rows-min grid-cols-[repeat(auto-fill,minmax(min(228px,100%),1fr))] content-start gap-2.5">
           <button
             v-for="element in filtered"
             :key="element.id"
@@ -365,7 +366,10 @@ const headerActions = computed<DropdownItem[]>(() => [
       </div>
     </div>
 
-    <aside v-if="selected || characterDrawerId" class="w-[380px] max-w-full shrink-0 overflow-hidden rounded-ios-lg bg-surface-2/60">
+    <aside
+      v-if="selected || characterDrawerId"
+      class="fixed inset-0 z-[75] w-full max-w-full shrink-0 overflow-hidden bg-surface-1 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:w-[380px] md:rounded-ios-lg md:bg-surface-2/60 md:py-0"
+    >
       <ElementDetail
         v-if="selected && !characterDrawerId"
         :element="selected"

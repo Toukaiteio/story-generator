@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CircleStop,
   FileText,
+  ListChecks,
   Loader2,
   MessageSquare,
   Pencil,
@@ -13,14 +14,21 @@ import {
   Wrench,
 } from 'lucide-vue-next'
 import type { ToolCallStatusItem } from '@/components/ui/ToolCallStatus.vue'
-import type { AgentWorkBlock } from '@/composables/useStudioAgent'
-import { TOOL_VERBS, toToolRow, type ToolRow, type ToolRowKind } from './toolRows'
+import type { AgentProposalEntry, AgentWorkBlock } from '@/composables/useStudioAgent'
+import AgentProposalCard from './AgentProposalCard.vue'
+import { resolveWorkTimeline, TOOL_VERBS, type ToolRowKind } from './toolRows'
 import { i18n, translatePhrase } from '@/i18n'
 
 const props = defineProps<{
   blocks?: AgentWorkBlock[]
   /** Legacy transcripts only stored tool rows; render them as a flat timeline. */
   items?: ToolCallStatusItem[]
+  proposals?: AgentProposalEntry[]
+}>()
+
+const emit = defineEmits<{
+  acceptProposal: [id: string]
+  declineProposal: [id: string]
 }>()
 
 const tr = translatePhrase
@@ -32,34 +40,22 @@ const ICONS: Record<ToolRowKind, any> = {
   write: Pencil,
   ask: MessageSquare,
   run: Wrench,
+  plan: ListChecks,
 }
 
-type TimelineRow =
-  | { id: string; type: 'thinking'; block: AgentWorkBlock }
-  | { id: string; type: 'tool'; tool: ToolRow }
+const timeline = computed(() => resolveWorkTimeline(props.blocks, props.items, props.proposals))
+const rows = computed(() => timeline.value.rows)
 
-const rows = computed<TimelineRow[]>(() => {
-  if (props.blocks?.length) {
-    return props.blocks.map(block => block.type === 'thinking'
-      ? { id: block.id, type: 'thinking' as const, block }
-      : {
-          id: block.id,
-          type: 'tool' as const,
-          tool: toToolRow({
-            id: block.toolId ?? block.id,
-            name: block.name ?? '',
-            status: block.status ?? 'success',
-            detail: block.detail,
-          }),
-        })
-  }
-  return (props.items ?? []).map(item => ({ id: item.id, type: 'tool' as const, tool: toToolRow(item) }))
-})
-
-const toolRows = computed(() => rows.value.flatMap(row => row.type === 'tool' ? [row.tool] : []))
+const toolRows = computed(() => rows.value.flatMap(row => row.type === 'thinking' ? [] : [row.tool]))
 const readCount = computed(() => toolRows.value.filter(row => row.kind === 'read').length)
 const actionCount = computed(() => toolRows.value.length - readCount.value)
-const failureCount = computed(() => toolRows.value.filter(row => row.status === 'error').length)
+const failureCount = computed(() => rows.value.filter(row =>
+  (row.type === 'tool' && row.tool.status === 'error')
+  || (row.type === 'proposal' && (row.proposal?.status === 'failed' || row.tool.status === 'error')),
+).length)
+const pendingCount = computed(() => rows.value.filter(row =>
+  row.type === 'proposal' && row.proposal?.status === 'pending',
+).length)
 
 const summary = computed(() => tr('Reviewed {reads} items, ran {edits} actions')
   .replace('{reads}', String(readCount.value))
@@ -102,6 +98,7 @@ function thinkingLabel(block: AgentWorkBlock) {
       <span v-if="duration" class="shrink-0">{{ tr('Worked {duration}').replace('{duration}', duration) }}</span>
       <span v-if="duration" class="shrink-0 text-text-muted/60">·</span>
       <span class="truncate">{{ summary }}</span>
+      <span v-if="!open && pendingCount" class="shrink-0 text-accent">· {{ tr('{count} pending').replace('{count}', String(pendingCount)) }}</span>
       <span v-if="failureCount" class="shrink-0 text-danger">· {{ tr('{count} failed').replace('{count}', String(failureCount)) }}</span>
     </button>
 
@@ -115,9 +112,17 @@ function thinkingLabel(block: AgentWorkBlock) {
           </summary>
           <p
             v-if="row.block.text"
-            class="custom-scrollbar mb-1 ml-[76px] max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words text-[11px] leading-snug text-text-muted/80"
+            class="custom-scrollbar mb-1.5 ml-3 max-h-[220px] overflow-y-auto whitespace-pre-wrap break-words border-l border-[var(--app-border-hairline)] pl-3 text-meta leading-relaxed text-text-muted/85"
           >{{ row.block.text }}</p>
         </details>
+
+        <AgentProposalCard
+          v-else-if="row.type === 'proposal'"
+          :tool="row.tool"
+          :proposal="row.proposal"
+          @accept="row.proposal && emit('acceptProposal', row.proposal.id)"
+          @decline="row.proposal && emit('declineProposal', row.proposal.id)"
+        />
 
         <div v-else class="min-w-0">
           <div
@@ -139,7 +144,7 @@ function thinkingLabel(block: AgentWorkBlock) {
           </div>
           <p
             v-if="row.tool.message && (row.tool.status === 'error' || row.tool.status === 'cancelled')"
-            class="mb-1 ml-[76px] whitespace-pre-wrap break-words text-[11px] leading-snug"
+            class="mb-1 ml-6 whitespace-pre-wrap break-words text-[11px] leading-snug sm:ml-[72px]"
             :class="row.tool.status === 'error' ? 'text-danger' : 'text-text-muted'"
           >
             {{ row.tool.message }}

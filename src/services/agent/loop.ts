@@ -1,7 +1,7 @@
 import { injectCustomSystemPrompt } from '@/services/systemPrompt'
 import type { ChatMessage, ProviderModelRef } from '@/types/provider'
 import type { ToolCall, ToolDefinition, ToolResult } from '@/services/provider/tools'
-import { runPiAgent, type PiToolStatus } from './piRuntime'
+import { runPiAgent, type PiAgentRunOptions, type PiToolStatus } from './piRuntime'
 import type { PiContextTransformReport } from './piContext'
 
 export interface LoopCallbacks {
@@ -31,6 +31,7 @@ export interface AgentLoopRequest {
   contextTokens?: number | null
   /** Project language; selects the Chinese humanizer directive when applicable. */
   language?: string
+  onTurnEnd?: PiAgentRunOptions['onTurnEnd']
 }
 
 export interface AgentLoopResult {
@@ -68,6 +69,7 @@ export async function runAgentLoop(
     contextTokens: request.contextTokens ?? undefined,
     signal: request.signal,
     executeTool: request.executeTool,
+    onTurnEnd: request.onTurnEnd,
     onToken: token => callbacks.onToken?.(token),
     onReasoningToken: token => callbacks.onReasoningToken?.(token),
     onToolStatus: status => callbacks.onToolStatus?.(status),

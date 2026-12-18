@@ -9,6 +9,7 @@ import {
   Download,
   Focus,
   FolderClosed,
+  Layers,
   Palette,
   PenLine,
   Plus,
@@ -19,7 +20,6 @@ import {
   Shapes,
   Sparkles,
   Wand2,
-  Workflow,
 } from 'lucide-vue-next'
 import type { ExportFormat } from '@/app'
 import { translatePhrase } from '@/i18n'
@@ -64,11 +64,11 @@ const commands = computed<Command[]>(() => {
     { id: 'new', label: 'New story', icon: Plus, run: () => emit('newProject') },
     { id: 'projects', label: 'All projects', icon: FolderClosed, run: () => { void router.push('/') } },
     { id: 'agent', label: 'Agent workspace', hint: translatePhrase('View'), icon: Bot, run: () => command('view:agent') },
-    { id: 'canvas', label: 'Workflow canvas', hint: translatePhrase('View'), icon: Workflow, run: () => command('view:canvas') },
-    { id: 'manuscript', label: 'Manuscript', hint: translatePhrase('View'), icon: PenLine, run: () => command('view:manuscript') },
+    { id: 'write', label: 'Write', hint: translatePhrase('View'), icon: PenLine, run: () => command('view:write') },
     { id: 'focus', label: 'Focus writing', hint: translatePhrase('View'), icon: Focus, run: () => command('view:focus') },
     { id: 'story', label: 'Story bible', hint: translatePhrase('View'), icon: BookOpen, run: () => command('view:story') },
     { id: 'elements', label: 'Elements', hint: translatePhrase('View'), icon: Shapes, run: () => command('view:elements') },
+    { id: 'batch-chapters', label: 'Batch chapters', hint: translatePhrase('Action'), icon: Layers, run: () => command('batch-chapters') },
     { id: 'plan-next', label: 'Plan next chapter', hint: translatePhrase('Action'), icon: Sparkles, run: () => command('plan-next') },
     { id: 'proofread', label: 'Proofread current chapter', hint: translatePhrase('Action'), icon: Search, run: () => command('proofread') },
     { id: 'polish', label: 'Polish current chapter', hint: translatePhrase('Action'), icon: Wand2, run: () => command('polish') },
@@ -99,7 +99,7 @@ const commands = computed<Command[]>(() => {
         icon: PenLine,
         run: () => {
           ui.workspaceChapterId = chapter.id
-          ui.workspaceView = 'manuscript'
+          ui.workspaceView = 'write'
           goWorkspace()
         },
       })

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BookOpen, FileDown, MoreVertical, Trash2, FolderOpen, Link, Unlink, RefreshCw, Search, Calendar } from 'lucide-vue-next'
+import { BookOpen, FileDown, MoreVertical, Trash2, FolderOpen, Link, Unlink, RefreshCw, Calendar } from 'lucide-vue-next'
 import type { StoryProject } from '@/types/project'
-import type { ProjectExportBinding } from '@/app'
+import { plannedChapterCount, type ProjectExportBinding } from '@/app'
+import { hasDirectoryPickerSupport } from '@/lib/fileAccess'
 import { translatePhrase } from '@/i18n'
 import BaseTag from '@/components/ui/BaseTag.vue'
 import BaseDropdown from '@/components/ui/BaseDropdown.vue'
@@ -22,7 +23,6 @@ const emit = defineEmits<{
   bindExportDirectory: [id: string]
   syncExport: [id: string]
   unbindExportDirectory: [id: string]
-  reveal: [path: string]
 }>()
 
 const tr = translatePhrase
@@ -37,6 +37,14 @@ const statusVariant = computed(() => {
   return (map[props.project.status] ?? 'default') as 'default' | 'warning' | 'success' | 'danger'
 })
 
+const planned = computed(() => plannedChapterCount(props.project))
+const lengthLabel = computed(() => {
+  const written = props.project.chapters.length
+  return planned.value
+    ? `${written} / ${planned.value} ${tr('chapters')}`
+    : `${written} ${tr('chapters')} · ${tr('Open-ended')}`
+})
+
 const exportBinding = computed(() => props.exportBinding ?? null)
 
 const formattedDate = computed(() =>
@@ -45,10 +53,13 @@ const formattedDate = computed(() =>
 
 const dropdownItems = computed(() => [
   { label: 'Open', icon: FolderOpen, action: () => emit('open', props.project.id) },
-  { label: 'Reveal in folder', icon: Search, action: () => emit('reveal', props.project.directoryPath) },
-  { label: exportBinding.value ? 'Rebind export directory' : 'Bind export directory', icon: Link, action: () => emit('bindExportDirectory', props.project.id) },
-  { label: 'Sync export now', icon: RefreshCw, disabled: !exportBinding.value || props.isExportSyncing, action: () => emit('syncExport', props.project.id) },
-  ...(exportBinding.value ? [{ label: 'Unbind export directory', icon: Unlink, danger: true, action: () => emit('unbindExportDirectory', props.project.id) }] : []),
+  ...(hasDirectoryPickerSupport() || exportBinding.value
+    ? [
+        { label: exportBinding.value ? 'Rebind export directory' : 'Bind export directory', icon: Link, action: () => emit('bindExportDirectory', props.project.id) },
+        { label: 'Sync export now', icon: RefreshCw, disabled: !exportBinding.value || props.isExportSyncing, action: () => emit('syncExport', props.project.id) },
+        ...(exportBinding.value ? [{ label: 'Unbind export directory', icon: Unlink, danger: true, action: () => emit('unbindExportDirectory', props.project.id) }] : []),
+      ]
+    : []),
   { divider: true },
   { label: 'Export project file', icon: FileDown, action: () => emit('exportProjectFile', props.project.id) },
   { label: 'Export Markdown', icon: FileDown, action: () => emit('exportFormat', props.project.id, 'markdown') },
@@ -92,7 +103,7 @@ const dropdownItems = computed(() => [
     <div class="mt-3 flex flex-wrap items-center gap-1.5">
       <BaseTag v-if="project.genre" variant="accent" size="sm">{{ project.genre }}</BaseTag>
       <BaseTag size="sm">{{ project.language || 'English' }}</BaseTag>
-      <BaseTag size="sm">{{ project.chapters.length }} / {{ project.chapterCount }} {{ tr('chapters') }}</BaseTag>
+      <BaseTag size="sm">{{ lengthLabel }}</BaseTag>
       <BaseTag :variant="statusVariant" size="sm">{{ tr(project.status) }}</BaseTag>
       <BaseTag v-if="exportBinding" variant="success" size="sm" :title="exportBinding.filePath">{{ tr('Linked') }}</BaseTag>
       <BaseTag v-if="exportBinding?.lastError" variant="danger" size="sm" :title="exportBinding.lastError">{{ tr('Sync error') }}</BaseTag>

@@ -1,3 +1,9 @@
+import { idbDeleteKv, idbGetKv, idbSetKv } from '@/lib/idb'
+import {
+  deleteVibeChatFromActiveRoot,
+  readVibeChatFromActiveRoot,
+  writeVibeChatToActiveRoot,
+} from '@/lib/storageManager'
 import type { ToolCallStatusItem } from '@/components/ui/ToolCallStatus.vue'
 import type { AgentTodoItem } from '@/services/agent/todolist'
 
@@ -15,6 +21,7 @@ export interface StoredVibeChatMessageBlock {
 
 export interface StoredAgentProposal {
   id: string
+  toolId?: string
   kind: string
   label: string
   detail: string
@@ -33,6 +40,7 @@ export interface StoredVibeChatMessage {
   toolStatuses?: ToolCallStatusItem[]
   workBlocks?: StoredVibeChatMessageBlock[]
   proposals?: StoredAgentProposal[]
+  todoItems?: AgentTodoItem[]
   workspaceSnapshot?: unknown
   timestamp: string
   generationDurationMs?: number
@@ -132,6 +140,9 @@ function normalizeMessage(message: StoredVibeChatMessage): StoredVibeChatMessage
     proposals: Array.isArray(message.proposals)
       ? message.proposals.map(normalizeProposal).filter((item): item is StoredAgentProposal => Boolean(item))
       : undefined,
+    todoItems: Array.isArray(message.todoItems)
+      ? message.todoItems.map(normalizeTodoItem)
+      : undefined,
     workspaceSnapshot: message.workspaceSnapshot === undefined ? undefined : toJsonSafe(message.workspaceSnapshot),
     timestamp: typeof message.timestamp === 'string' ? message.timestamp : new Date().toISOString(),
     generationDurationMs: typeof message.generationDurationMs === 'number' ? message.generationDurationMs : undefined,
@@ -145,6 +156,7 @@ function normalizeProposal(item: any): StoredAgentProposal | null {
     : 'pending'
   return {
     id: String(item.id),
+    ...(typeof item.toolId === 'string' && item.toolId ? { toolId: item.toolId } : {}),
     kind: typeof item.kind === 'string' ? item.kind : '',
     label: typeof item.label === 'string' ? item.label : '',
     detail: typeof item.detail === 'string' ? item.detail : '',
@@ -218,15 +230,18 @@ function normalizeHistoryIndex(raw: any, projectId: string, scopeKey: string): S
   }
 }
 
-export async function loadVibeConversation(projectId: string, directoryPath: string | undefined, key: string) {
+export async function loadVibeConversation(projectId: string, _directoryPath: string | undefined, key: string) {
   if (!projectId || !key) return null
 
-  if (window.electronAPI?.vibeChat?.load) {
-    return window.electronAPI.vibeChat.load(projectId, directoryPath, key)
-  }
+  const fsRecord = await readVibeChatFromActiveRoot<StoredVibeConversation>(projectId, key)
+  if (fsRecord) return fsRecord
+
+  const storageKey = localStorageKey(projectId, key)
+  const idbRecord = await idbGetKv<StoredVibeConversation>(storageKey)
+  if (idbRecord) return idbRecord
 
   try {
-    const raw = localStorage.getItem(localStorageKey(projectId, key))
+    const raw = localStorage.getItem(storageKey)
     return raw ? JSON.parse(raw) as StoredVibeConversation : null
   } catch {
     return null
@@ -235,7 +250,7 @@ export async function loadVibeConversation(projectId: string, directoryPath: str
 
 export async function saveVibeConversation(
   projectId: string,
-  directoryPath: string | undefined,
+  _directoryPath: string | undefined,
   key: string,
   messages: StoredVibeChatMessage[],
   state: { toolStatuses?: ToolCallStatusItem[]; todoItems?: AgentTodoItem[] } = {}
@@ -252,45 +267,37 @@ export async function saveVibeConversation(
     updatedAt: new Date().toISOString(),
   }
   const safePayload = toJsonSafe(payload)
+  const storageKey = localStorageKey(projectId, key)
 
-  if (window.electronAPI?.vibeChat?.save) {
-    try {
-      return await window.electronAPI.vibeChat.save(projectId, directoryPath, key, safePayload)
-    } catch (error) {
-      console.error('Failed to save Vibe conversation:', error)
-      return false
-    }
-  }
+  const wroteFs = await writeVibeChatToActiveRoot(projectId, key, safePayload)
+  const wroteIdb = await idbSetKv(storageKey, safePayload)
 
   try {
-    localStorage.setItem(localStorageKey(projectId, key), JSON.stringify(safePayload))
-    return true
+    localStorage.setItem(storageKey, JSON.stringify(safePayload))
   } catch {
-    return false
+    // Ignore localStorage quota overflow when IndexedDB/FS succeeded.
   }
+
+  return wroteFs || wroteIdb
 }
 
 export async function deleteVibeConversation(
   projectId: string,
-  directoryPath: string | undefined,
+  _directoryPath: string | undefined,
   key: string
 ) {
   if (!projectId || !key) return false
 
-  if (window.electronAPI?.vibeChat?.delete) {
-    try {
-      return await window.electronAPI.vibeChat.delete(projectId, directoryPath, key)
-    } catch {
-      return false
-    }
-  }
+  const storageKey = localStorageKey(projectId, key)
+  await deleteVibeChatFromActiveRoot(projectId, key)
+  await idbDeleteKv(storageKey)
 
   try {
-    localStorage.removeItem(localStorageKey(projectId, key))
-    return true
+    localStorage.removeItem(storageKey)
   } catch {
-    return false
+    // Ignore storage removal errors.
   }
+  return true
 }
 
 async function saveHistoryIndex(

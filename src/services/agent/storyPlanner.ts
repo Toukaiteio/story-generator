@@ -170,7 +170,7 @@ Do not omit any fields. Do not add meta commentary or code fences outside the to
 **Target Reader:** ${targetReader}
 **Primary Language:** ${language || 'English'}
 ${style ? `**Writing Style Guide:**\n${style}` : '**Writing Style:** Infer an appropriate writing style from the genre, theme, and target reader.'}
-**Chapter Count:** ${chapterCount || 8} chapters
+**Chapter Count:** ${chapterCount === 0 ? 'Open-ended — no fixed chapter count, plan the arc in acts' : `${chapterCount || 8} chapters`}
 ${constraints?.required?.length ? `**Must Include:** ${constraints.required.join(', ')}` : ''}
 ${constraints?.forbidden?.length ? `**Must Not Include:** ${constraints.forbidden.join(', ')}` : ''}
 ${customRequirements ? `**Additional Requirements:** ${customRequirements}` : ''}

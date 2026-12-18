@@ -41,27 +41,6 @@ export function useModelEdit() {
     }
   }
 
-  function toggleInputType(type: ModelInputType) {
-    const state = editing.value
-    if (!state) return
-    state.inputTypes = state.inputTypes.includes(type)
-      ? state.inputTypes.filter(item => item !== type)
-      : [...state.inputTypes, type]
-  }
-
-  function setReasoningEnabled(enabled: boolean) {
-    const state = editing.value
-    if (!state) return
-    state.reasoningEnabled = enabled
-  }
-
-  function setReasoningEffort(effort: ReasoningEffort) {
-    const state = editing.value
-    if (!state) return
-    state.reasoningEffort = effort
-    state.reasoningEnabled = true
-  }
-
   function saveEdit() {
     const state = editing.value
     if (!state) return
@@ -105,9 +84,6 @@ export function useModelEdit() {
   return {
     editing,
     startEdit,
-    toggleInputType,
-    setReasoningEnabled,
-    setReasoningEffort,
     saveEdit,
     cancelEdit,
     revertToAuto,

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { Check, Download, Pencil, Plus, Search, Sparkles, Trash2, Upload } from 'lucide-vue-next'
+import { Check, Download, Pencil, Plus, Sparkles, Trash2, Upload } from 'lucide-vue-next'
 import BaseDrawer from '@/components/ui/BaseDrawer.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
+import SearchField from '@/components/ui/SearchField.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import {
   useStoryProject,
@@ -154,8 +155,8 @@ function createStyleFromFile(data: any) {
 <template>
   <BaseDrawer v-model="open" :title="tr('Writing styles')" width="480px" flush>
     <div class="flex h-full min-h-0 flex-col">
-      <div class="flex shrink-0 items-center gap-2 px-5 pb-2">
-        <BaseInput v-model="search" class="flex-1" :icon="Search" :placeholder="tr('Search styles')" />
+      <div class="flex shrink-0 items-center gap-2 px-5 pb-2 pt-4">
+        <SearchField v-model="search" class="flex-1" :placeholder="tr('Search styles')" />
         <button class="app-icon-button" :aria-label="tr('Import')" @click="fileInput?.click()">
           <Upload :size="17" />
         </button>
@@ -179,7 +180,7 @@ function createStyleFromFile(data: any) {
             <Sparkles :size="15" />
           </span>
           <div class="min-w-0 flex-1">
-            <p class="truncate text-caption font-semibold text-text-primary">{{ tr('Default (No Reference)') }}</p>
+            <p class="truncate text-caption font-semibold text-text-primary">{{ tr('Default') }}</p>
             <span class="text-meta text-text-muted">{{ tr('Built-in') }}</span>
           </div>
           <button
@@ -223,7 +224,7 @@ function createStyleFromFile(data: any) {
           </button>
         </div>
 
-        <p v-if="!filtered.length" class="px-5 py-6 text-center text-caption text-text-muted">
+        <p v-if="!filtered.length" class="py-6 text-center text-caption text-text-muted">
           {{ search ? tr('No matching styles') : tr('No custom styles yet') }}
         </p>
       </div>

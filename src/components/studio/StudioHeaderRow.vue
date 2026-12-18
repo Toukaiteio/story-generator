@@ -1,30 +1,46 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { BookOpen, PanelRightOpen, PenLine, Search, Settings, Settings2, Shapes } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
+import {
+  BookOpen,
+  Ellipsis,
+  FolderClosed,
+  Palette,
+  PanelLeft,
+  PanelRight,
+  Search,
+  Server,
+  Settings,
+  Settings2,
+} from 'lucide-vue-next'
 import BaseDropdown from '@/components/ui/BaseDropdown.vue'
-import ProjectSwitcher from '@/components/layout/ProjectSwitcher.vue'
 import WindowControls from '@/components/layout/WindowControls.vue'
-import StudioRail from './StudioRail.vue'
 import { injectStudioHeader } from './studioHeaderContext'
 import type { DropdownItem } from '@/components/ui/dropdown'
 import { useWorkspaceUi } from '@/app'
 import { translatePhrase } from '@/i18n'
-import type { StudioView } from './StudioRail.vue'
+import type { StudioView } from '@/types/studio'
 
 const props = defineProps<{
   view: StudioView
   menuItems?: DropdownItem[]
   menuWidth?: number
   host?: boolean
+  sidebarOpen?: boolean
+  showChanges?: boolean
+  changesActive?: boolean
+  pendingChangesCount?: number
 }>()
 
 const emit = defineEmits<{
   'update:view': [value: StudioView]
-  'toggle-focus': []
+  'toggle-sidebar': []
+  'toggle-changes': []
 }>()
 
 const tr = translatePhrase
 const ui = useWorkspaceUi()
+const router = useRouter()
 const headerCtx = injectStudioHeader()
 
 const titleRef = ref<HTMLElement | null>(null)
@@ -53,52 +69,56 @@ const effectiveMenuWidth = computed(() =>
 
 const overflow = computed<DropdownItem[]>(() => [
   ...(effectiveMenuItems.value.length ? [...effectiveMenuItems.value, { divider: true }] : []),
-  { heading: 'Views' },
-  { label: 'Manuscript', icon: PenLine, checked: ui.workspaceView === 'manuscript', action: () => { ui.workspaceView = 'manuscript' } },
-  { label: 'Story bible', icon: BookOpen, checked: ui.workspaceView === 'story', action: () => { ui.workspaceView = 'story' } },
-  { label: 'Elements', icon: Shapes, checked: ui.workspaceView === 'elements', action: () => { ui.workspaceView = 'elements' } },
-  { divider: true },
-  { heading: 'Workspace' },
-  { label: 'Show view labels', checked: ui.studioRailExpanded, action: () => { ui.studioRailExpanded = !ui.studioRailExpanded } },
-  { label: 'Copilot', icon: PanelRightOpen, checked: ui.workspaceCopilotOpen, action: () => { ui.workspaceCopilotOpen = !ui.workspaceCopilotOpen } },
+  { label: 'Command palette', icon: Search, action: () => { ui.commandMenu = 'palette' } },
   { label: 'Story settings', icon: Settings2, action: () => { ui.storyConfigOpen = true } },
+  { divider: true },
+  { label: 'Models', icon: Server, action: () => { ui.openDrawer('models') } },
+  { label: 'Knowledge', icon: BookOpen, action: () => { ui.openDrawer('knowledge') } },
+  { label: 'Writing styles', icon: Palette, action: () => { ui.openDrawer('styles') } },
+  { label: 'All projects', icon: FolderClosed, action: () => { void router.push('/') } },
   { label: 'Settings', icon: Settings, action: () => { ui.openDrawer('settings') } },
 ])
 </script>
 
 <template>
-  <!-- Single invariant window bar: persistent controls stay anchored at fixed
-       horizontal positions regardless of view changes or sidebar/drawer toggles. -->
-  <header class="studio-row flex h-12 w-full shrink-0 select-none items-center gap-2 px-3">
-    <StudioRail
-      class="shrink-0"
-      :model-value="view"
-      :expanded="ui.studioRailExpanded"
-      @update:model-value="emit('update:view', $event)"
-      @update:expanded="ui.studioRailExpanded = $event"
-      @toggle-focus="emit('toggle-focus')"
-    />
+  <header class="studio-row flex h-12 w-full shrink-0 select-none items-center gap-1 px-2 sm:gap-2 sm:px-3">
+    <button
+      type="button"
+      class="app-icon-button h-8 w-8 shrink-0"
+      :class="sidebarOpen ? 'text-text-primary' : 'text-text-secondary'"
+      :aria-label="tr(sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar')"
+      :title="tr(sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar')"
+      @click="emit('toggle-sidebar')"
+    >
+      <PanelLeft :size="17" />
+    </button>
 
-    <div ref="titleRef" class="flex min-w-0 flex-1 items-center gap-2">
+    <div ref="titleRef" class="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
       <slot name="title" />
     </div>
 
-    <div ref="actionsRef" class="flex shrink-0 items-center gap-2">
+    <div ref="actionsRef" class="flex shrink-0 items-center gap-1 sm:gap-2">
       <slot name="actions" />
     </div>
 
-    <ProjectSwitcher class="shrink-0" />
-
     <button
-      class="app-icon-button shrink-0"
-      :aria-label="tr('Settings')"
-      @click="ui.openDrawer('settings')"
+      v-if="showChanges"
+      type="button"
+      class="capsule relative h-8 shrink-0 gap-1 px-2.5 text-meta"
+      :class="changesActive ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
+      :aria-label="tr('Changes')"
+      @click="emit('toggle-changes')"
     >
-      <Settings :size="17" />
+      <PanelRight :size="14" />
+      <span class="hidden sm:inline">{{ tr('Changes') }}</span>
+      <span
+        v-if="pendingChangesCount"
+        class="flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-text-inverse"
+      >{{ pendingChangesCount }}</span>
     </button>
 
     <button
-      class="app-icon-button shrink-0"
+      class="hidden md:inline-flex app-icon-button h-8 w-8 shrink-0"
       :aria-label="tr('Command palette')"
       @click="ui.commandMenu = 'palette'"
     >
@@ -107,9 +127,9 @@ const overflow = computed<DropdownItem[]>(() => [
 
     <BaseDropdown :items="overflow" :width="effectiveMenuWidth" class="shrink-0">
       <template #trigger>
-        <div class="capsule h-9 w-9 px-0" :aria-label="tr('More actions')">
-          <span class="text-body leading-none">⋯</span>
-        </div>
+        <button type="button" class="app-icon-button h-8 w-8" :aria-label="tr('More actions')">
+          <Ellipsis :size="17" />
+        </button>
       </template>
     </BaseDropdown>
 

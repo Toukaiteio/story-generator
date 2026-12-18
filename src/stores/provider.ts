@@ -19,6 +19,7 @@ import {
   TOOL_WORKFLOW_SETTINGS_STORAGE_KEY,
   applyModelContextOverridesToProvider,
   cloneModel,
+  contextOverrideKey,
   findModelForRef,
   isUsableChatModelRef,
   isValidEmbeddingModelRef,
@@ -194,25 +195,26 @@ export const useProviderStore = defineStore('provider', () => {
     if (!nextName) throw new Error('Provider name cannot be empty')
     if (!data.models.length) throw new Error('Provider must have at least one model')
 
-    const existingModelsById = new Map(provider.models.map(model => [model.id, model]))
     provider.type = data.type
     provider.name = nextName
     provider.apiKey = data.apiKey ?? ''
     provider.baseUrl = data.baseUrl.trim() || defaultBaseUrls[data.type]
-    provider.models = data.models.map((model) => {
-      const existing = existingModelsById.get(model.id)
-      const sanitized = sanitizeModel(model, model.source)
-      return {
-        ...sanitized,
-        contextTokens: existing?.contextTokens ?? sanitized.contextTokens,
-        contextTokensSource: existing?.contextTokensSource ?? sanitized.contextTokensSource,
+    provider.models = data.models.map(model => sanitizeModel(model, model.source))
+
+    for (const model of provider.models) {
+      const key = contextOverrideKey(provider.id, model.id)
+      if (model.contextTokensSource === 'manual' && model.contextTokens) {
+        modelContextOverrides.value[key] = model.contextTokens
+      } else {
+        delete modelContextOverrides.value[key]
       }
-    })
+    }
 
     applyOverridesToProvider(provider)
     ensureAgentModelBindings()
     ensureEmbeddingModelBinding()
     persistProvidersNow()
+    persistModelContextOverridesNow()
     return provider
   }
 

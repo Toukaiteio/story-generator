@@ -1,5 +1,13 @@
 import { ref } from 'vue'
 import {
+  clearExportHandle,
+  getStoredExportHandle,
+  queryDirectoryPermission,
+  requestDirectoryPermission,
+  saveExportHandle,
+  writeDirectoryText,
+} from '@/lib/fileAccess'
+import {
   PROJECT_EXPORT_SYNC_DELAY_MS,
   buildBoundProjectFileName,
   buildBoundProjectFilePath,
@@ -79,7 +87,7 @@ export function createProjectExportSync(options: {
     return binding.lastSyncedProjectUpdatedAt !== buffer.projectUpdatedAt
   }
 
-  async function flushBuffer(projectId: string) {
+  async function flushBuffer(projectId: string, requestPermissionOnPrompt = false) {
     const project = options.getProjectById(projectId)
     const binding = bindings.value[projectId]
     const buffer = buffers.value[projectId]
@@ -87,15 +95,28 @@ export function createProjectExportSync(options: {
     if (!project || !binding || !buffer) return false
     if (!shouldSync(projectId)) return false
 
-    if (!window.electronAPI?.file?.write) {
-      binding.lastError = 'Export sync is only available in the Electron desktop app'
+    const handle = await getStoredExportHandle(projectId)
+    if (!handle) {
+      binding.lastError = 'Export directory handle is missing; please rebind'
       persistBindings()
       return false
     }
 
-    const filePath = buildBoundProjectFilePath(binding)
+    let permission = await queryDirectoryPermission(handle)
+    if (permission === 'prompt' && requestPermissionOnPrompt) {
+      permission = await requestDirectoryPermission(handle)
+    }
+    if (permission !== 'granted') {
+      binding.lastError = permission === 'prompt'
+        ? 'Directory permission required; click Sync export now to grant'
+        : 'Directory write permission denied'
+      persistBindings()
+      return false
+    }
+
     try {
-      await window.electronAPI.file.write(filePath, buffer.serialized)
+      const ok = await writeDirectoryText(handle, binding.fileName, buffer.serialized)
+      if (!ok) throw new Error('Failed to write export file')
       binding.lastSyncedAt = new Date().toISOString()
       binding.lastSyncedProjectUpdatedAt = buffer.projectUpdatedAt
       binding.lastError = null
@@ -168,14 +189,24 @@ export function createProjectExportSync(options: {
     }
   }
 
-  function bind(projectId: string, directoryPath: string) {
+  async function bind(projectId: string, directoryTarget: FileSystemDirectoryHandle | string) {
     const project = options.getProjectById(projectId)
     if (!project) throw new Error('Project not found')
 
-    const trimmedDirectory = directoryPath.trim()
-    if (!trimmedDirectory) throw new Error('Export directory is required')
+    const directoryName = typeof directoryTarget === 'string'
+      ? directoryTarget.trim()
+      : directoryTarget.name
+    if (!directoryName) throw new Error('Export directory is required')
 
-    bindings.value[projectId] = buildBinding(project, trimmedDirectory)
+    if (typeof directoryTarget !== 'string') {
+      const permission = await requestDirectoryPermission(directoryTarget)
+      if (permission !== 'granted') {
+        throw new Error('Directory write permission was not granted')
+      }
+      await saveExportHandle(projectId, directoryTarget)
+    }
+
+    bindings.value[projectId] = buildBinding(project, directoryName)
     setBuffer(project)
     persistBindings()
     return getBinding(projectId)
@@ -185,6 +216,7 @@ export function createProjectExportSync(options: {
     clearSyncTimer(projectId)
     delete bindings.value[projectId]
     delete buffers.value[projectId]
+    void clearExportHandle(projectId)
     persistBindings()
     persistBuffers()
   }
@@ -199,7 +231,7 @@ export function createProjectExportSync(options: {
     syncingProjectIds.value = Array.from(new Set([...syncingProjectIds.value, projectId]))
 
     try {
-      const synced = await flushBuffer(projectId)
+      const synced = await flushBuffer(projectId, true)
       if (!synced) {
         const binding = bindings.value[projectId]
         if (binding?.lastError) {

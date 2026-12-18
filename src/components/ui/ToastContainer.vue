@@ -22,7 +22,7 @@ const colors: Record<string, string> = {
 
 <template>
   <Teleport to="body">
-    <div class="pointer-events-none fixed bottom-5 right-5 z-[400] flex max-w-[calc(100vw-2rem)] flex-col gap-2 sm:max-w-[min(90vw,420px)]">
+    <div class="pointer-events-none fixed left-1/2 top-14 z-[400] flex w-full max-w-[min(calc(100vw-2rem),420px)] -translate-x-1/2 flex-col gap-2">
       <TransitionGroup name="slide-up">
         <div
           v-for="toast in ui.toasts"

@@ -128,7 +128,7 @@ Do not output JSON, markdown, prose, placeholder chapter labels, or analysis in 
 
 Target chapter:
 - Chapter Number: ${targetChapter.chapterNumber}
-- Total Chapters: ${chapterCount}
+- Total Chapters: ${chapterCount === 0 ? 'Open-ended, no fixed count' : chapterCount}
 - Chapter Title: ${targetChapter.title}
 - Chapter Objective: ${targetChapter.objective}
 

@@ -8,14 +8,16 @@ import {
 } from '@/services/vibeChatStorage'
 import type { StoryProject } from '@/types/project'
 import type { Chapter } from '@/types/chapter'
-import type { Character } from '@/types/character'
-import type { StoryElement } from '@/types/element'
 import { runAgentLoop, type LoopCallbacks } from '@/services/agent/loop'
 import type { PiToolStatus } from '@/services/agent/piRuntime'
 import { ASK_USER_TOOL_NAME, readAskUserDraft } from '@/services/agent/askUserTool'
+import { handleTodoListToolCall, isTodoListTool, type AgentTodoItem } from '@/services/agent/todolist'
 import {
+  STUDIO_READ_TOOL_NAMES,
+  applyChapterEdits,
   getStudioTools,
   isStudioWriteTool,
+  readChapterEdits,
   readProposalDraft,
   readStudioResource,
   type StudioProposal,
@@ -23,17 +25,22 @@ import {
 import { generateChapterDraft } from '@/services/pipeline/chapterGeneration'
 import { toolCancelled, toolFailure, toolSuccess } from '@/services/agent/toolFeedback'
 import { generateId } from '@/lib/id'
-import { useStoryProject } from './data'
+import { useStoryProject, useWritingStyleLibrary } from './data'
 import { resolveModel } from './modelResolver'
 
+export { applyStudioProposal } from './studioProposalApply'
 export { parseToolFeedback } from '@/services/agent/toolFeedback'
 export type { ParsedToolFeedback } from '@/services/agent/toolFeedback'
+export type { AgentTodoItem } from '@/services/agent/todolist'
 
 const AGENT_SCOPE_KEY = 'studio-agent'
 const SYSTEM_DIRECTIVE = [
-  'You are the author’s writing partner with full access to this novel. Use the read tools to inspect the story before proposing changes.',
+  'You are the author’s writing partner with full access to this novel. Use the read tools (including read_chapter_plan, read_characters, read_elements) to inspect the story before proposing changes.',
   'Work in two distinct phases. First plan: build or refine the master outline and per-chapter plans with propose_story_outline and propose_chapter_plan. Never write chapter prose during planning.',
-  'Second, generate prose one chapter at a time with write_chapter_draft. Each call handles exactly one chapter. Never print chapter prose as assistant text; tool results carry all content.',
+  'Second, generate empty or rewritten chapters one at a time with write_chapter_draft. For targeted revisions, fixes, or polishing inside an existing chapter, read the chapter first and use edit_chapter_content instead of rewriting the whole chapter. Never print chapter prose as assistant text; tool results carry all content.',
+  'Use update_character / delete_character and update_element / delete_element when modifying, renaming, advancing element states, or removing existing cast and elements—never duplicate them with create tools.',
+  'When the user pastes reference text to extract or imitate a writing style, inspect saved styles with read_writing_styles if needed, analyze the prose voice (tone, rhythm, diction, POV, pacing, dialogue), and call propose_writing_style with structured skill fields (signature, rules, antiPatterns, exemplars, whenToUse) and a full markdown content guide.',
+  'For complex multi-step work (3+ dependent edits, multi-chapter plans, or batch updates), call update_todolist first to set a short checklist (at most one in_progress item) and update it as steps finish.',
   'When a requirement is ambiguous or a decision would change the direction of the story, call ask_user and wait for the answer instead of guessing.',
   'Write tools only propose changes for review. State briefly what you proposed and let the user accept it.',
   'Finish every completed task with a short summary in your own text: which chapters or fields changed, what the user should review, and the next sensible step. Never end a turn on a tool call alone.',
@@ -71,13 +78,15 @@ export interface StudioAgentTurnOptions {
   onToken?: (token: string) => void
   onReasoningToken?: (token: string) => void
   onToolStatus?: (status: PiToolStatus) => void
+  onTodoList?: (items: AgentTodoItem[]) => void
   onQuestion?: (question: StudioAgentQuestion) => Promise<string>
-  onProposal?: (proposal: StudioProposal) => Promise<StudioProposalDecision>
+  onProposal?: (proposal: StudioProposal, toolCallId?: string) => Promise<StudioProposalDecision>
 }
 
 export interface StudioAgentTurnResult {
   content: string
   messages: ChatMessage[]
+  todoItems?: AgentTodoItem[]
 }
 
 function withAbort<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
@@ -108,13 +117,22 @@ const PROPOSAL_TARGETS: Record<StudioProposal['kind'], string> = {
   create_chapter: 'new chapter',
   update_chapter_plan: 'chapter plan',
   set_chapter_content: 'chapter content',
+  edit_chapter_content: 'chapter content',
   create_element: 'story element',
+  update_element: 'story element',
+  delete_element: 'story element',
   create_character: 'character',
+  update_character: 'character',
+  delete_character: 'character',
+  save_writing_style: 'writing style',
 }
 
 /** Runs one interactive Agent turn with read, ask, and reviewable write tools. */
 export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promise<StudioAgentTurnResult> {
   const resolveProject = () => options.getProject ? options.getProject() : options.project
+  const todoContext: { _todoList?: AgentTodoItem[] } = {}
+  let userDeclinedProposal = false
+  let todoNudges = 0
 
   const ok = (toolCall: ToolCall, data: Record<string, unknown>): ToolResult => ({
     tool_call_id: toolCall.id,
@@ -151,6 +169,28 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
       const question: StudioAgentQuestion = { id: toolCall.id, ...draft }
       const answer = await withAbort(options.signal, options.onQuestion(question))
       return ok(toolCall, { answer })
+    }
+
+    if (isTodoListTool(name)) {
+      const result = await handleTodoListToolCall(toolCall, todoContext, 'Studio Agent')
+      try {
+        const parsed = JSON.parse(result.content)
+        if (parsed?.ok === false) {
+          return fail(toolCall, 'invalid_arguments', parsed.error || 'update_todolist received invalid arguments.', {
+            hint: parsed.expected || 'Call update_todolist with a non-empty items array of { id, title, status }.',
+            received: args,
+          })
+        }
+        const items = [...(todoContext._todoList ?? [])]
+        options.onTodoList?.(items)
+        return ok(toolCall, {
+          total: parsed.total ?? items.length,
+          done: parsed.done ?? items.filter(item => item.status === 'done').length,
+          inProgress: parsed.inProgress ?? null,
+        })
+      } catch {
+        return result
+      }
     }
 
     if (name === 'write_chapter_draft') {
@@ -197,7 +237,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
           })
         }
         const proposal: StudioProposal = { kind: 'set_chapter_content', chapterIndex: index, content }
-        const decision = await withAbort(options.signal, options.onProposal(proposal))
+        const decision = await withAbort(options.signal, options.onProposal(proposal, toolCall.id))
         if (decision.error) {
           return fail(toolCall, 'apply_failed', `Chapter ${index} ("${title}") draft was generated but could not be saved: ${decision.error}`, {
             hint: 'Nothing was written to the chapter. Fix the cause before retrying, and do not claim the chapter was updated.',
@@ -205,6 +245,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
           })
         }
         if (!decision.accepted) {
+          userDeclinedProposal = true
           return ok(toolCall, {
             accepted: false,
             declined: true,
@@ -234,14 +275,83 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
       }
     }
 
-    if (['read_story_bible', 'read_chapters', 'read_chapter_content', 'read_characters', 'read_elements'].includes(name)) {
+    if (name === 'edit_chapter_content') {
+      const index = Number(args.chapterIndex)
+      if (!Number.isInteger(index) || index < 1) {
+        return fail(toolCall, 'invalid_arguments', `edit_chapter_content received chapterIndex=${JSON.stringify(args.chapterIndex)}, which is not a positive integer.`, {
+          hint: 'Pass the 1-based number of an existing chapter, for example 1.',
+          received: args.chapterIndex,
+        })
+      }
+      const parsedEdits = readChapterEdits(args)
+      if ('error' in parsedEdits) {
+        return fail(toolCall, 'invalid_arguments', `edit_chapter_content received invalid edits: ${parsedEdits.error}.`, {
+          hint: 'Provide edits as a non-empty array of { oldText, newText }.',
+          received: args.edits,
+        })
+      }
+      const project = resolveProject()
+      if (!project) {
+        return fail(toolCall, 'no_project', 'No active project is loaded, so the chapter cannot be edited.', {
+          hint: 'Ask the user to open a project first.',
+        })
+      }
+      const chapter = project.chapters.find(item => item.index === index - 1)
+      if (!chapter) {
+        return fail(toolCall, 'chapter_not_found', `Chapter ${index} does not exist. The story has ${project.chapters.length} chapters, so valid chapter numbers are 1-${project.chapters.length}.`, {
+          hint: 'Call read_chapters first, then use an existing 1-based chapter number.',
+          target: `chapter ${index}`,
+        })
+      }
+      const applied = applyChapterEdits(chapter.content, parsedEdits, index)
+      if (!applied.ok) {
+        return fail(toolCall, applied.code, applied.message, { hint: applied.hint, target: `chapter ${index}` })
+      }
+      if (!options.onProposal) {
+        return fail(toolCall, 'tool_unavailable', 'Write proposals are not available here, so the edits were discarded.', {
+          hint: 'Report that the chapter could not be updated.',
+        })
+      }
+      const proposal: StudioProposal = {
+        kind: 'edit_chapter_content',
+        chapterIndex: index,
+        content: applied.content,
+        edits: parsedEdits,
+      }
+      const decision = await withAbort(options.signal, options.onProposal(proposal, toolCall.id))
+      if (decision.error) {
+        return fail(toolCall, 'apply_failed', `Chapter ${index} ("${chapter.title}") edits could not be saved: ${decision.error}`, {
+          hint: 'Nothing was written to the chapter. Fix the cause before retrying.',
+          target: `chapter ${index}`,
+        })
+      }
+      if (!decision.accepted) {
+        userDeclinedProposal = true
+        return ok(toolCall, {
+          accepted: false,
+          declined: true,
+          chapterIndex: index,
+          message: `The user declined the edits for chapter ${index} ("${chapter.title}"). Nothing was saved.`,
+        })
+      }
+      return ok(toolCall, {
+        accepted: true,
+        applied: true,
+        chapterIndex: index,
+        edits: parsedEdits.length,
+        message: `Applied ${parsedEdits.length} edit(s) to chapter ${index} ("${chapter.title}").`,
+      })
+    }
+
+    if (STUDIO_READ_TOOL_NAMES.has(name)) {
       const project = resolveProject()
       if (!project) {
         return fail(toolCall, 'no_project', `No active project is loaded, so ${name} cannot read anything.`, {
           hint: 'Ask the user to open a project first.',
         })
       }
-      const resource = readStudioResource(name, args, project)
+      const styles = name === 'read_writing_styles' ? useWritingStyleLibrary().styles : undefined
+      const resource = readStudioResource(name, args, project, styles)
       if (!resource.ok) {
         return fail(toolCall, resource.code, resource.message, {
           hint: resource.hint,
@@ -252,7 +362,8 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
     }
 
     if (isStudioWriteTool(name)) {
-      const draft = readProposalDraft(name, args)
+      const savedStyles = name === 'propose_writing_style' ? useWritingStyleLibrary().styles : undefined
+      const draft = readProposalDraft(name, args, { savedStyles })
       if ('error' in draft) {
         return fail(toolCall, 'invalid_arguments', `${name} received invalid arguments: ${draft.error}.`, {
           hint: 'Fix the reported argument and call the tool again.',
@@ -267,7 +378,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
       const target = draft.kind === 'set_chapter_content' || draft.kind === 'update_chapter_plan'
         ? `chapter ${draft.chapterIndex}`
         : PROPOSAL_TARGETS[draft.kind]
-      const decision = await withAbort(options.signal, options.onProposal(draft))
+      const decision = await withAbort(options.signal, options.onProposal(draft, toolCall.id))
       if (decision.error) {
         return fail(toolCall, 'apply_failed', `The ${target} change could not be applied: ${decision.error}`, {
           hint: 'No project data was changed. Fix the cause and retry, then verify with a read tool.',
@@ -275,6 +386,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
         })
       }
       if (!decision.accepted) {
+        userDeclinedProposal = true
         return ok(toolCall, {
           accepted: false,
           declined: true,
@@ -340,6 +452,17 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
     maxTokens: modelMaxTokens ?? 8192,
     signal: options.signal,
     language: options.project.language,
+    onTurnEnd: turn => {
+      if (turn.toolCalls.length || userDeclinedProposal || options.signal?.aborted || todoNudges >= 2) return
+      const openTodos = (todoContext._todoList ?? []).filter(
+        item => item.status === 'todo' || item.status === 'in_progress',
+      )
+      if (!openTodos.length) return
+      todoNudges += 1
+      return {
+        followUp: `The todolist still has ${openTodos.length} unfinished item(s): ${openTodos.map(item => `${item.id}: ${item.title} (${item.status})`).join('; ')}. Continue executing the remaining steps or update_todolist (mark completed items done, or blocked if a prerequisite stopped progress).`,
+      }
+    },
   }, callbacks)
 
   // Models often end a tool round without any prose. Add the summary stage
@@ -365,165 +488,26 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
     }
   }
 
-  return { content, messages: result.messages }
-}
-
-/**
- * Applies an accepted proposal to the project store. Throws when the target
- * does not exist or the store rolls the change back, so callers never report
- * a failed write as accepted.
- */
-export async function applyStudioProposal(project: StoryProject, proposal: StudioProposal): Promise<void> {
-  const store = useStoryProject()
-  const now = new Date().toISOString()
-
-  const commit = async (what: string, updates: Partial<StoryProject>) => {
-    const saved = await store.updateProject(project.id, updates)
-    if (!saved) {
-      throw new Error(`Saving the ${what} failed: the project file could not be written, so the change was rolled back.`)
-    }
-    return saved
-  }
-
-  const chapterAt = (chapterIndex: number) => {
-    const chapter = project.chapters.find(item => item.index === chapterIndex - 1)
-    if (!chapter) {
-      throw new Error(`Chapter ${chapterIndex} does not exist; the story has ${project.chapters.length} chapters.`)
-    }
-    return chapter
-  }
-
-  switch (proposal.kind) {
-    case 'replace_outline':
-      await commit('story outline', {
-        outline: proposal.outline,
-        ...(proposal.summary ? { summary: proposal.summary } : {}),
-      })
-      return
-    case 'set_bible': {
-      const patch: Record<string, any> = {}
-      for (const field of ['theme', 'genre', 'targetReader', 'summary'] as const) {
-        const value = (proposal as Record<string, any>)[field]
-        if (typeof value === 'string' && value) patch[field] = value
-      }
-      if (!Object.keys(patch).length) throw new Error('The story bible proposal contained no fields to change.')
-      await commit('story bible', patch)
-      return
-    }
-    case 'create_chapter': {
-      const nextIndex = project.chapters.length
-      const chapter: Chapter = {
-        id: generateId(),
-        index: nextIndex,
-        title: proposal.title,
-        outline: {
-          objective: proposal.objective,
-          conflict: '',
-          keyEvents: [],
-          characterActions: [],
-          infoReveals: [],
-          endingHook: '',
-        },
-        content: '',
-        proofreadingIssues: [],
-        contentVersions: [],
-        polishedContent: '',
-        status: 'draft',
-        summary: '',
-        characterStateUpdates: {},
-        createdAt: now,
-        updatedAt: now,
-      }
-      await commit(`new chapter "${proposal.title}"`, {
-        chapters: [...project.chapters, chapter],
-        chapterCount: Math.max(project.chapterCount, nextIndex + 1),
-      })
-      return
-    }
-    case 'update_chapter_plan': {
-      chapterAt(proposal.chapterIndex)
-      const chapters = project.chapters.map(chapter => {
-        if (chapter.index !== proposal.chapterIndex - 1) return chapter
-        const outline = { ...chapter.outline }
-        if (proposal.objective) outline.objective = proposal.objective
-        if (proposal.conflict) outline.conflict = proposal.conflict
-        if (proposal.keyEvents) outline.keyEvents = proposal.keyEvents
-        if (proposal.endingHook) outline.endingHook = proposal.endingHook
-        return {
-          ...chapter,
-          title: proposal.title ?? chapter.title,
-          outline,
-          updatedAt: now,
-        }
-      })
-      await commit(`plan for chapter ${proposal.chapterIndex}`, { chapters })
-      return
-    }
-    case 'set_chapter_content': {
-      chapterAt(proposal.chapterIndex)
-      if (!proposal.content.trim()) {
-        throw new Error(`Chapter ${proposal.chapterIndex} draft is empty; nothing was saved.`)
-      }
-      const chapters = project.chapters.map(chapter =>
-        chapter.index === proposal.chapterIndex - 1
-          ? { ...chapter, content: proposal.content, status: 'draft' as const, updatedAt: now }
-          : chapter,
-      )
-      const saved = await commit(`content for chapter ${proposal.chapterIndex}`, { chapters })
-      const savedChapter = saved.chapters.find(chapter => chapter.index === proposal.chapterIndex - 1)
-      if (!savedChapter || savedChapter.content !== proposal.content) {
-        throw new Error(`Chapter ${proposal.chapterIndex} was saved but the stored prose does not match the generated draft.`)
-      }
-      return
-    }
-    case 'create_element': {
-      const element: StoryElement = {
-        id: generateId(),
-        kind: proposal.elementKind,
-        name: proposal.name,
-        aliases: proposal.aliases,
-        states: [{
-          id: generateId(),
-          chapterIndex: -1,
-          summary: proposal.summary,
-          status: proposal.status,
-          createdAt: now,
-        }],
-        createdAt: now,
-        updatedAt: now,
-      }
-      await commit(`story element "${proposal.name}"`, { elements: [...(project.elements ?? []), element] })
-      return
-    }
-    case 'create_character': {
-      const character: Character = {
-        id: generateId(),
-        name: proposal.name,
-        role: proposal.role,
-        personality: proposal.personality,
-        appearance: proposal.appearance,
-        backstory: proposal.backstory,
-        motivation: proposal.motivation,
-        goals: proposal.goals,
-        conflicts: proposal.conflicts,
-        currentState: '',
-        relations: [],
-        createdAt: now,
-        updatedAt: now,
-      }
-      await commit(`character "${proposal.name}"`, { characters: [...project.characters, character] })
-      return
-    }
-  }
+  const todoItems = todoContext._todoList?.length ? [...todoContext._todoList] : undefined
+  return { content, messages: result.messages, ...(todoItems ? { todoItems } : {}) }
 }
 
 export interface AgentConversationPorts {
   loadConversation: (key: string) => Promise<StoredVibeChatMessage[]>
   saveConversation: (key: string, messages: StoredVibeChatMessage[]) => Promise<boolean>
   listHistory: () => Promise<VibeConversationHistoryEntry[]>
+  listHistoryFor: (projectId: string, directoryPath?: string) => Promise<VibeConversationHistoryEntry[]>
   createSession: (topic?: string) => Promise<VibeConversationHistoryEntry>
+  createSessionFor: (projectId: string, directoryPath?: string, topic?: string) => Promise<VibeConversationHistoryEntry>
   renameSession: (id: string, topic: string, messageCount?: number) => Promise<void>
   deleteSession: (id: string) => Promise<boolean>
+  deleteSessionFor: (projectId: string, directoryPath: string | undefined, id: string) => Promise<boolean>
+  adoptSession: (
+    projectId: string,
+    directoryPath: string | undefined,
+    topic: string,
+    messages: StoredVibeChatMessage[],
+  ) => Promise<VibeConversationHistoryEntry>
 }
 
 /**
@@ -566,10 +550,23 @@ export function useAgentConversations(options: {
       const { listVibeConversationHistory } = await import('./vibe')
       return listVibeConversationHistory(s.projectId, s.directoryPath, s.scopeKey)
     },
+    listHistoryFor: async (projectId, directoryPath) => {
+      if (!projectId) return []
+      const { listVibeConversationHistory } = await import('./vibe')
+      return listVibeConversationHistory(projectId, directoryPath, scopeKey)
+    },
     createSession: async topic => {
       const s = scope()
       const { createVibeConversationHistoryEntry } = await import('./vibe')
       return createVibeConversationHistoryEntry(s.projectId, s.directoryPath, s.scopeKey, {
+        category: 'agent',
+        event: 'chat',
+        topic,
+      })
+    },
+    createSessionFor: async (projectId, directoryPath, topic) => {
+      const { createVibeConversationHistoryEntry } = await import('./vibe')
+      return createVibeConversationHistoryEntry(projectId, directoryPath, scopeKey, {
         category: 'agent',
         event: 'chat',
         topic,
@@ -588,6 +585,28 @@ export function useAgentConversations(options: {
       const { removeVibeConversationHistoryEntry } = await import('./vibe')
       return removeVibeConversationHistoryEntry(s.projectId, s.directoryPath, s.scopeKey, id)
     },
+    deleteSessionFor: async (projectId, directoryPath, id) => {
+      const { removeVibeConversationHistoryEntry } = await import('./vibe')
+      return removeVibeConversationHistoryEntry(projectId, directoryPath, scopeKey, id)
+    },
+    adoptSession: async (targetProjectId, targetDirectoryPath, topic, messages) => {
+      const {
+        createVibeConversationHistoryEntry,
+        saveVibeConversation,
+        updateVibeConversationHistoryEntry,
+      } = await import('./vibe')
+      const entry = await createVibeConversationHistoryEntry(targetProjectId, targetDirectoryPath, AGENT_SCOPE_KEY, {
+        category: 'agent',
+        event: 'chat',
+        topic,
+      })
+      await saveVibeConversation(targetProjectId, targetDirectoryPath, entry.storageKey, messages)
+      await updateVibeConversationHistoryEntry(targetProjectId, targetDirectoryPath, AGENT_SCOPE_KEY, entry.id, {
+        topic,
+        messageCount: messages.length,
+      })
+      return entry
+    },
   }
 }
 
@@ -603,7 +622,7 @@ export function toStoredMessage(
   role: StoredVibeChatMessage['role'],
   content: string,
   reasoning = '',
-  extras: Pick<StoredVibeChatMessage, 'toolStatuses' | 'proposals' | 'workBlocks'> = {},
+  extras: Pick<StoredVibeChatMessage, 'toolStatuses' | 'proposals' | 'workBlocks' | 'todoItems'> = {},
 ): StoredVibeChatMessage {
   return {
     id: generateId(),
@@ -613,6 +632,7 @@ export function toStoredMessage(
     ...(extras.toolStatuses?.length ? { toolStatuses: extras.toolStatuses } : {}),
     ...(extras.workBlocks?.length ? { workBlocks: extras.workBlocks } : {}),
     ...(extras.proposals?.length ? { proposals: extras.proposals } : {}),
+    ...(extras.todoItems?.length ? { todoItems: extras.todoItems } : {}),
     timestamp: new Date().toISOString(),
   }
 }

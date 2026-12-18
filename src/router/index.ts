@@ -19,6 +19,7 @@ const router = createRouter({
           name: 'Workspace',
           component: () => import('@/pages/Studio.vue'),
         },
+        { path: 'new-story', redirect: { name: 'Workspace' } },
         { path: 'knowledge', redirect: { name: 'Projects', query: { drawer: 'knowledge' } } },
         { path: 'styles', redirect: { name: 'Projects', query: { drawer: 'styles' } } },
         { path: 'providers', redirect: { name: 'Projects', query: { drawer: 'models' } } },

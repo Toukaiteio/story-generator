@@ -5,7 +5,7 @@ import { useStoryProject } from '@/app'
 import { translatePhrase } from '@/i18n'
 
 const emit = defineEmits<{
-  openView: [view: 'story' | 'manuscript' | 'elements']
+  openView: [view: 'story' | 'write' | 'elements']
   openChapter: [id: string]
 }>()
 
@@ -33,8 +33,8 @@ const elements = computed(() => project.value?.elements ?? [])
       </section>
 
       <section>
-        <button type="button" class="flex w-full items-center gap-1.5 text-meta font-medium text-text-secondary hover:text-text-primary" @click="emit('openView', 'manuscript')">
-          <List :size="13" />{{ tr('Manuscript') }}
+        <button type="button" class="flex w-full items-center gap-1.5 text-meta font-medium text-text-secondary hover:text-text-primary" @click="emit('openView', 'write')">
+          <List :size="13" />{{ tr('Write') }}
         </button>
         <p v-if="!chapters.length" class="mt-1.5 text-meta text-text-muted">{{ tr('No chapters yet') }}</p>
         <div v-else class="mt-1.5 space-y-0.5">

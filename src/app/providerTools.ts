@@ -4,6 +4,7 @@ export {
   decodeProviderModelRef,
   encodeProviderModelRef,
   formatModelLabel,
+  formatTokenLimit,
   defaultBaseUrls,
   defaultProviderNames,
   builtinModels,

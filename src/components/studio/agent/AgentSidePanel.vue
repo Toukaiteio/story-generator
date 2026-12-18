@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { X } from 'lucide-vue-next'
 import AgentChangesPanel from './AgentChangesPanel.vue'
 import AgentStoryPanel from './AgentStoryPanel.vue'
 import type { ProposalLogEntry } from '@/composables/useStudioAgent'
@@ -8,13 +9,15 @@ import { translatePhrase } from '@/i18n'
 const props = defineProps<{
   entries: ProposalLogEntry[]
   pendingId: string | null
+  closable?: boolean
 }>()
 
 const emit = defineEmits<{
   accept: [id: string]
   decline: [id: string]
-  openView: [view: 'story' | 'manuscript' | 'elements']
+  openView: [view: 'story' | 'write' | 'elements']
   openChapter: [id: string]
+  close: []
 }>()
 
 const tr = translatePhrase
@@ -28,8 +31,8 @@ watch(() => props.pendingId, id => {
 </script>
 
 <template>
-  <aside class="flex h-full w-[320px] shrink-0 flex-col overflow-hidden border-l border-line bg-surface-2/40">
-    <div class="flex shrink-0 items-center gap-1 px-2 pt-2">
+  <aside class="flex h-full w-full shrink-0 flex-col overflow-hidden bg-transparent xl:w-[312px]">
+    <div class="flex shrink-0 items-center gap-1 px-2 pt-1.5">
       <button
         type="button"
         class="flex h-8 items-center gap-1.5 rounded-full px-3 text-meta font-medium transition-colors"
@@ -50,6 +53,15 @@ watch(() => props.pendingId, id => {
       >
         {{ tr('Story') }}
       </button>
+      <button
+        v-if="props.closable"
+        type="button"
+        class="ml-auto app-icon-button h-7 w-7"
+        :aria-label="tr('Close')"
+        @click="emit('close')"
+      >
+        <X :size="15" />
+      </button>
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto">
@@ -59,6 +71,7 @@ watch(() => props.pendingId, id => {
         :pending-id="props.pendingId"
         @accept="emit('accept', $event)"
         @decline="emit('decline', $event)"
+        @open-view="emit('openView', $event)"
       />
       <AgentStoryPanel
         v-else

@@ -8,9 +8,17 @@ import { normalizeStyleSkill } from '@/services/writingStyle/storage'
 
 const MAX_CHAPTER_COUNT = 9999
 
-export function normalizeChapterCount(value: any, fallbackLength?: any, chapters?: any[]): number {
+/** 0 is a real setting: an open-ended story with no planned chapter count. */
+function readChapterCount(value: any): number | null {
+  if (value === null || value === undefined || value === '') return null
   const parsed = Number(value)
-  if (Number.isFinite(parsed)) return Math.max(1, Math.min(MAX_CHAPTER_COUNT, Math.trunc(parsed)))
+  if (!Number.isFinite(parsed)) return null
+  return Math.max(0, Math.min(MAX_CHAPTER_COUNT, Math.trunc(parsed)))
+}
+
+export function normalizeChapterCount(value: any, fallbackLength?: any, chapters?: any[]): number {
+  const configured = readChapterCount(value)
+  if (configured !== null) return configured
   if (Array.isArray(chapters) && chapters.length > 0) {
     const uniqueIndexes = new Set(chapters.map(chapter => Number(chapter?.index)).filter(Number.isFinite))
     return Math.min(uniqueIndexes.size || chapters.length, MAX_CHAPTER_COUNT)
@@ -21,11 +29,8 @@ export function normalizeChapterCount(value: any, fallbackLength?: any, chapters
 }
 
 export function normalizeChapterConfig(value: any, fallbackCount: any, fallbackLength?: any, chapters?: any[]): ChapterConfig {
-  const configuredMax = Number(value?.maxChapters)
   return {
-    maxChapters: Number.isFinite(configuredMax)
-      ? Math.max(1, Math.min(MAX_CHAPTER_COUNT, Math.trunc(configuredMax)))
-      : normalizeChapterCount(fallbackCount, fallbackLength, chapters),
+    maxChapters: readChapterCount(value?.maxChapters) ?? normalizeChapterCount(fallbackCount, fallbackLength, chapters),
   }
 }
 

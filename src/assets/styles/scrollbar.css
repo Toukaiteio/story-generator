@@ -1,7 +1,7 @@
-/* Scrollbars sized for a light workstation surface */
+/* Subtle, thin overlay-style scrollbars */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -9,22 +9,32 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  @apply bg-surface-4;
+  background: var(--app-scrollbar);
   border-radius: 999px;
-  border: 2px solid transparent;
+  border: 1.5px solid transparent;
   background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  @apply bg-surface-5;
+  background: var(--app-scrollbar-hover);
+  border: 1.5px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 ::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-/* Firefox */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: theme('colors.surface.4') transparent;
+/* Firefox fallback only (avoid disabling ::-webkit-scrollbar in Chromium) */
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--app-scrollbar) transparent;
+  }
 }

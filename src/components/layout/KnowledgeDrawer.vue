@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { BookOpen, FileDown, FileText, RefreshCw, Search, Trash2, Upload, Plus } from 'lucide-vue-next'
+import { BookOpen, Ellipsis, FileDown, FileText, RefreshCw, Trash2, Upload, Plus } from 'lucide-vue-next'
 import BaseDrawer from '@/components/ui/BaseDrawer.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
+import SearchField from '@/components/ui/SearchField.vue'
 import BaseDropdown from '@/components/ui/BaseDropdown.vue'
 import BaseSegmented from '@/components/ui/BaseSegmented.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -20,6 +21,7 @@ import {
   encodeProviderModelRef,
 } from '@/app'
 import { useToast } from '@/composables/useToast'
+import { openFilesWithUserPicker, saveFileWithUserPicker } from '@/lib/fileAccess'
 import { translatePhrase } from '@/i18n'
 
 const props = defineProps<{ modelValue: boolean }>()
@@ -181,27 +183,18 @@ async function importBase(event: Event) {
   }
 }
 
-function exportBase() {
+async function exportBase() {
   if (!activeBase.value) return
-  const blob = new Blob([serializeKnowledgeBaseFile(activeBase.value)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = buildKnowledgeBaseFileName(activeBase.value)
-  anchor.click()
-  URL.revokeObjectURL(url)
+  const saved = await saveFileWithUserPicker(
+    buildKnowledgeBaseFileName(activeBase.value),
+    serializeKnowledgeBaseFile(activeBase.value),
+    'application/json',
+    'json',
+  )
+  if (saved) toast.success('Knowledge base exported')
 }
 
-function decodeBase64(value: string) {
-  const binary = atob(value)
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-  return bytes
-}
-
-async function importDocuments(event: Event) {
-  const target = event.target as HTMLInputElement
-  const files = Array.from(target.files ?? [])
+async function importDocumentFiles(files: File[]) {
   if (!files.length || !activeBase.value) return
   for (const file of files) {
     try {
@@ -225,6 +218,12 @@ async function importDocuments(event: Event) {
       toast.error(error?.message || `Failed to import ${file.name}`)
     }
   }
+}
+
+async function importDocuments(event: Event) {
+  const target = event.target as HTMLInputElement
+  const files = Array.from(target.files ?? [])
+  await importDocumentFiles(files)
   target.value = ''
 }
 
@@ -240,46 +239,42 @@ async function confirmDelete() {
   deleteTarget.value = null
 }
 
-function importFromElectron(path: string) {
-  if (!activeBase.value) return
-  void window.electronAPI?.file?.readBinary?.(path).then(async base64 => {
-    if (!base64) return
-    const fileName = path.split(/[\\/]/).pop() || path
-    const extension = fileName.split('.').pop()?.toLowerCase() ?? ''
-    const result = await convertKnowledgeDocumentToMarkdown({ fileName, extension, bytes: decodeBase64(base64) })
-    if (!result.markdown.trim()) return
-    const doc = knowledge.addDocument(activeBase.value!.id, fileName.replace(/\.[^.]+$/, ''), result.markdown, 'upload', {
-      fileType: extension,
-      sourceName: fileName,
-    })
-    if (doc) selectedDocumentId.value = doc.id
-  })
-}
-
 async function openDocuments() {
-  const api = window.electronAPI
-  if (api?.dialog && api?.file) {
-    const paths = await api.dialog.openFiles({
-      filters: [{ name: 'Documents', extensions: ['txt', 'md', 'markdown', 'html', 'htm', 'rtf', 'doc', 'docx'] }],
-    })
-    for (const path of paths ?? []) importFromElectron(path)
+  const picked = await openFilesWithUserPicker({
+    multiple: true,
+    description: 'Documents',
+    accept: {
+      'text/*': ['.txt', '.md', '.markdown', '.html', '.htm', '.rtf'],
+      'application/msword': ['.doc'],
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document': ['.docx'],
+    },
+  })
+  if (picked === null) {
+    documentFileInput.value?.click()
     return
   }
-  documentFileInput.value?.click()
+  await importDocumentFiles(picked)
 }
 
 async function openBaseImport() {
-  const api = window.electronAPI
-  if (api?.dialog && api?.file) {
-    const path = await api.dialog.openFile({ filters: [{ name: 'Knowledge base', extensions: ['json'] }] })
-    if (!path) return
-    const content = await api.file.read(path)
-    if (!content) return
-    const base = knowledge.importKnowledgeBase(parseKnowledgeBaseFile(content))
-    knowledge.setActiveKnowledgeBase(base.id)
+  const picked = await openFilesWithUserPicker({
+    multiple: false,
+    description: 'Knowledge base',
+    accept: { 'application/json': ['.json'] },
+  })
+  if (picked === null) {
+    baseFileInput.value?.click()
     return
   }
-  baseFileInput.value?.click()
+  const file = picked[0]
+  if (!file) return
+  try {
+    const base = knowledge.importKnowledgeBase(parseKnowledgeBaseFile(await file.text()))
+    knowledge.setActiveKnowledgeBase(base.id)
+    toast.success('Knowledge base imported')
+  } catch (error: any) {
+    toast.error(error?.message || 'Import failed')
+  }
 }
 
 watch(open, value => {
@@ -290,13 +285,13 @@ watch(open, value => {
 <template>
   <BaseDrawer v-model="open" :title="tr('Knowledge')" width="480px" flush>
     <div class="flex h-full min-h-0 flex-col">
-      <div class="flex shrink-0 flex-wrap items-center gap-2 px-5 pb-2">
-        <BaseInput v-model="search" class="min-w-[140px] flex-1" :icon="Search" :placeholder="tr('Search knowledge')" />
+      <div class="flex shrink-0 flex-wrap items-center gap-2 px-5 pb-2 pt-4">
+        <SearchField v-model="search" class="min-w-[140px] flex-1" :placeholder="tr('Search knowledge')" />
         <BaseDropdown :items="overflowItems" :width="200">
           <template #trigger>
-            <div class="capsule h-9 w-9 px-0" :aria-label="tr('More actions')">
-              <span class="text-body leading-none">⋯</span>
-            </div>
+            <button type="button" class="app-icon-button" :aria-label="tr('More actions')">
+              <Ellipsis :size="17" />
+            </button>
           </template>
         </BaseDropdown>
         <button class="app-key-action h-9 gap-1.5 px-3.5 text-caption" @click="creating = !creating">
@@ -332,7 +327,7 @@ watch(open, value => {
           <span class="max-w-[140px] truncate">{{ base.name }}</span>
           <span class="text-text-muted">{{ base.documents.length }}</span>
         </button>
-        <span v-if="!knowledge.sortedKnowledgeBases.length" class="px-2 py-1 text-meta text-text-muted">
+        <span v-if="!knowledge.sortedKnowledgeBases.length" class="py-1 text-meta text-text-muted">
           {{ tr('No knowledge bases yet') }}
         </span>
       </div>
@@ -350,9 +345,9 @@ watch(open, value => {
           />
           <BaseDropdown :items="baseMenuItems" :width="200">
             <template #trigger>
-              <div class="capsule h-9 w-9 px-0" :aria-label="tr('More actions')">
-                <span class="text-body leading-none">⋯</span>
-              </div>
+              <button type="button" class="app-icon-button" :aria-label="tr('More actions')">
+                <Ellipsis :size="17" />
+              </button>
             </template>
           </BaseDropdown>
         </div>
@@ -390,7 +385,7 @@ watch(open, value => {
               </button>
             </div>
 
-            <p v-if="!filteredDocuments.length" class="px-5 py-6 text-center text-caption text-text-muted">
+            <p v-if="!filteredDocuments.length" class="py-6 text-center text-caption text-text-muted">
               {{ documents.length ? tr('No matching documents') : tr('No documents in this base') }}
             </p>
           </div>
@@ -403,10 +398,6 @@ watch(open, value => {
           </div>
         </div>
       </template>
-
-      <p v-else class="px-5 py-6 text-center text-caption text-text-muted">
-        {{ tr('Create a base to start collecting reference material.') }}
-      </p>
     </div>
 
     <ConfirmDialog

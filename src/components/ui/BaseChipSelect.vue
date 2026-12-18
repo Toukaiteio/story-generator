@@ -40,10 +40,10 @@ function toggle(current: string[], value: string): string[] {
   gap: 0.25rem;
   min-height: 28px;
   padding: 0 0.625rem;
-  border: 1px solid rgb(0 0 0 / 0.08);
+  border: 1px solid var(--app-border-subtle);
   border-radius: 999px;
-  background: #fff;
-  color: #6c6c70;
+  background: rgb(var(--color-surface-1));
+  color: rgb(var(--color-text-secondary));
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
@@ -51,15 +51,15 @@ function toggle(current: string[], value: string): string[] {
 }
 
 .step-chip:hover {
-  border-color: rgb(0 122 255 / 0.35);
-  color: #1c1c1e;
+  border-color: rgb(var(--color-accent) / 0.35);
+  color: rgb(var(--color-text-primary));
 }
 
 .step-chip--active,
 .step-chip--active:hover {
-  border-color: #007aff;
-  background: #007aff;
-  color: #fff;
+  border-color: rgb(var(--color-accent));
+  background: rgb(var(--color-accent));
+  color: rgb(var(--color-text-inverse));
   font-weight: 600;
 }
 </style>

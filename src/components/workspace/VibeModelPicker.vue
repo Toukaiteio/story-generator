@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronDown, Search } from 'lucide-vue-next'
+import { ChevronDown, Settings } from 'lucide-vue-next'
+import SearchField from '@/components/ui/SearchField.vue'
 import { translatePhrase } from '@/i18n'
-import { useModelCatalog, decodeProviderModelRef, encodeProviderModelRef } from '@/app'
+import { useModelCatalog, useWorkspaceUi, decodeProviderModelRef, encodeProviderModelRef } from '@/app'
 import type { AgentType } from '@/types/agent'
 import type { ModelConfig, ReasoningEffort } from '@/types/provider'
 
@@ -23,13 +24,14 @@ const emit = defineEmits<{
 }>()
 
 const providerStore = useModelCatalog()
+const ui = useWorkspaceUi()
 const tr = translatePhrase
 
 const showModelPicker = ref(false)
 const modelSearch = ref('')
 const triggerRef = ref<HTMLButtonElement | null>(null)
 const panelRef = ref<HTMLElement | null>(null)
-const searchRef = ref<HTMLInputElement | null>(null)
+const searchRef = ref<InstanceType<typeof SearchField> | null>(null)
 const panelStyle = ref<Record<string, string>>({})
 
 const activeProviderId = ref<string | null>(null)
@@ -40,7 +42,6 @@ const submenuStyle = ref<Record<string, string>>({})
 const modelMenu = ref<{ providerId: string; modelId: string; anchor: DOMRect } | null>(null)
 const grandMenuRef = ref<HTMLElement | null>(null)
 const grandMenuStyle = ref<Record<string, string>>({})
-const editingModel = ref<{ providerId: string; modelId: string; contextTokens: string; maxTokens: string } | null>(null)
 
 const PANEL_GAP = 6
 const PANEL_MARGIN = 8
@@ -68,7 +69,7 @@ const selectedModelRef = computed(() => {
 })
 
 const selectedModelLabel = computed(() =>
-  providerStore.getModelLabel(selectedModelRef.value) || props.fallbackLabel
+  providerStore.getModelLabel(selectedModelRef.value) || tr(props.fallbackLabel)
 )
 
 const selectedModel = computed(() => {
@@ -86,7 +87,13 @@ const effortLabel = computed(() => {
 const rootClass = computed(() =>
   props.variant === 'sidebar'
     ? 'relative shrink-0 px-2 py-1.5'
-    : 'relative w-full'
+    : 'relative min-w-0 max-w-full'
+)
+
+const triggerClass = computed(() =>
+  props.variant === 'sidebar'
+    ? 'flex min-h-8 w-full items-center justify-between gap-1.5 rounded-lg bg-surface-2 px-2.5 text-caption text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60'
+    : 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg bg-surface-2/70 px-2.5 text-meta text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60'
 )
 
 const groups = computed(() =>
@@ -135,7 +142,7 @@ function positionPanel() {
   const spaceAbove = rect.top - PANEL_GAP - PANEL_MARGIN
   const openAbove = spaceBelow < 240 && spaceAbove > spaceBelow
   const maxHeight = Math.max(80, Math.min(PANEL_MAX_HEIGHT, openAbove ? spaceAbove : spaceBelow))
-  const width = Math.max(rect.width, props.variant === 'sidebar' ? 232 : 0)
+  const width = Math.min(window.innerWidth - PANEL_MARGIN * 2, Math.max(rect.width, 220))
   const left = Math.max(PANEL_MARGIN, Math.min(rect.left, window.innerWidth - width - PANEL_MARGIN))
 
   panelStyle.value = {
@@ -234,7 +241,6 @@ function togglePicker() {
   activeProviderId.value = selected?.providerId ?? groups.value[0]?.provider.id ?? null
   providerAnchor.value = null
   modelMenu.value = null
-  editingModel.value = null
   showModelPicker.value = true
   void nextTick(() => {
     positionSubmenu()
@@ -247,7 +253,11 @@ function closePicker() {
   activeProviderId.value = null
   providerAnchor.value = null
   modelMenu.value = null
-  editingModel.value = null
+}
+
+function openModelSettings() {
+  closePicker()
+  ui.openDrawer('models')
 }
 
 function hoverProvider(providerId: string, event: MouseEvent) {
@@ -265,7 +275,6 @@ function selectModel(providerId: string, modelId: string) {
 function openModelMenu(providerId: string, modelId: string, event: MouseEvent) {
   const row = event.currentTarget as HTMLElement | null
   if (!row) return
-  editingModel.value = null
   modelMenu.value = { providerId, modelId, anchor: row.getBoundingClientRect() }
   void nextTick(positionModelMenu)
 }
@@ -290,38 +299,6 @@ function applyReasoningOff(providerId: string, modelId: string) {
   closeModelMenu()
 }
 
-function openModelEditor(providerId: string, modelId: string) {
-  const model = findModel(providerId, modelId)
-  if (!model) return
-  editingModel.value = {
-    providerId,
-    modelId,
-    contextTokens: model.contextTokens ? String(model.contextTokens) : '',
-    maxTokens: model.maxTokens ? String(model.maxTokens) : '',
-  }
-  modelMenu.value = null
-  void nextTick(positionSubmenu)
-}
-
-function saveModelEditor() {
-  const editing = editingModel.value
-  if (!editing) return
-  const parseLimit = (raw: string) => {
-    const text = raw.trim()
-    if (!text) return null
-    const value = Math.trunc(Number(text))
-    return Number.isFinite(value) && value > 0 ? value : undefined
-  }
-  const contextTokens = parseLimit(editing.contextTokens)
-  const maxTokens = parseLimit(editing.maxTokens)
-  if (contextTokens === undefined || maxTokens === undefined) return
-  providerStore.setModelLimits(editing.providerId, editing.modelId, {
-    contextTokens,
-    maxTokens,
-  })
-  editingModel.value = null
-}
-
 function containsTarget(el: HTMLElement | null, event: Event): boolean {
   if (!el) return false
   const path = typeof event.composedPath === 'function' ? event.composedPath() : []
@@ -343,9 +320,8 @@ function onDocumentKeydown(event: KeyboardEvent) {
   if (!showModelPicker.value) return
   if (event.key === 'Escape') {
     event.preventDefault()
-    if (modelMenu.value || editingModel.value) {
+    if (modelMenu.value) {
       modelMenu.value = null
-      editingModel.value = null
     } else {
       closePicker()
     }
@@ -359,7 +335,6 @@ function onViewportChange() {
 watch(showModelPicker, value => {
   if (!value) {
     modelMenu.value = null
-    editingModel.value = null
     modelSearch.value = ''
   }
 })
@@ -383,22 +358,21 @@ onBeforeUnmount(() => {
   <div :class="rootClass">
     <button
       ref="triggerRef"
-      class="flex min-h-9 w-full items-center justify-between gap-2 rounded-full bg-surface-2 px-3.5 text-caption text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60"
+      :class="triggerClass"
       :disabled="disabled"
       :title="selectedModelLabel"
       @click="togglePicker"
     >
-      <span class="flex min-w-0 items-center gap-1.5">
+      <span class="flex min-w-0 items-center gap-1">
         <span
-          class="h-1.5 w-1.5 shrink-0 rounded-full"
-          :class="reasoningOn ? 'bg-accent' : 'border border-line bg-surface-3'"
-        />
-        <span class="min-w-0 truncate font-medium text-text-primary">
+          class="min-w-0 truncate"
+          :class="selectedModel ? 'font-medium text-text-primary' : 'text-text-secondary'"
+        >
           {{ selectedModel?.name || selectedModel?.id || selectedModelLabel }}
         </span>
-        <span v-if="effortLabel" class="shrink-0 text-meta text-text-secondary">{{ tr(effortLabel) }}</span>
+        <span v-if="effortLabel" class="shrink-0 text-meta text-text-muted">{{ tr(effortLabel) }}</span>
       </span>
-      <ChevronDown :size="13" class="shrink-0 transition-transform" :class="showModelPicker ? 'rotate-180' : ''" />
+      <ChevronDown :size="12" class="shrink-0 text-text-muted transition-transform" :class="showModelPicker ? 'rotate-180' : ''" />
     </button>
 
     <Teleport to="body">
@@ -410,37 +384,51 @@ onBeforeUnmount(() => {
           class="app-subpanel fixed z-[200] flex flex-col overflow-hidden shadow-ios-lg"
           :style="panelStyle"
         >
-          <div class="shrink-0 p-2">
-            <div class="flex min-h-9 items-center gap-2 rounded-full bg-surface-2 px-3">
-              <Search :size="12" class="text-text-muted" />
-              <input
-                ref="searchRef"
-                v-model="modelSearch"
-                class="min-w-0 flex-1 bg-transparent text-caption text-text-primary outline-none placeholder:text-text-muted"
-                :placeholder="tr('Search models...')"
-              />
+          <template v-if="groups.length">
+            <div class="shrink-0 p-2">
+              <SearchField ref="searchRef" v-model="modelSearch" :placeholder="tr('Search models...')" />
             </div>
-          </div>
 
-          <div class="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
+            <div class="custom-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
+              <button
+                v-for="group in groups"
+                :key="group.provider.id"
+                type="button"
+                :data-provider-id="group.provider.id"
+                class="flex min-h-9 w-full items-center justify-between gap-2 rounded-full px-3 text-caption transition-colors"
+                :class="activeProviderId === group.provider.id
+                  ? 'bg-accent-subtle/50 font-medium text-accent'
+                  : 'text-text-secondary hover:bg-surface-2 hover:text-text-primary'"
+                @click="hoverProvider(group.provider.id, $event)"
+                @mouseenter="hoverProvider(group.provider.id, $event)"
+              >
+                <span class="min-w-0 truncate">{{ group.provider.name || group.provider.id }}</span>
+                <span class="shrink-0 text-meta text-text-muted">{{ group.models.length }}</span>
+              </button>
+            </div>
+
+            <div class="shrink-0 border-t border-line/60 p-1.5">
+              <button
+                type="button"
+                class="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-caption text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary"
+                @click="openModelSettings"
+              >
+                <Settings :size="13" class="shrink-0" />
+                <span>{{ tr('Configure models') }}</span>
+              </button>
+            </div>
+          </template>
+
+          <div v-else class="flex flex-col items-center gap-2.5 px-3 py-4 text-center">
+            <p class="text-caption text-text-muted">{{ tr('No available model') }}</p>
             <button
-              v-for="group in groups"
-              :key="group.provider.id"
               type="button"
-              :data-provider-id="group.provider.id"
-              class="flex min-h-9 w-full items-center justify-between gap-2 rounded-full px-3 text-caption transition-colors"
-              :class="activeProviderId === group.provider.id
-                ? 'bg-accent-subtle/50 font-medium text-accent'
-                : 'text-text-secondary hover:bg-surface-2 hover:text-text-primary'"
-              @click="hoverProvider(group.provider.id, $event)"
-              @mouseenter="hoverProvider(group.provider.id, $event)"
+              class="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent-subtle px-3.5 text-caption font-medium text-accent transition-colors hover:bg-accent hover:text-text-inverse"
+              @click="openModelSettings"
             >
-              <span class="min-w-0 truncate">{{ group.provider.name || group.provider.id }}</span>
-              <span class="shrink-0 text-meta text-text-muted">{{ group.models.length }}</span>
+              <Settings :size="13" />
+              <span>{{ tr('Configure models') }}</span>
             </button>
-            <p v-if="!groups.length" class="px-3 py-4 text-center text-caption text-text-muted">
-              {{ tr('No matching models') }}
-            </p>
           </div>
         </div>
       </Transition>
@@ -470,43 +458,6 @@ onBeforeUnmount(() => {
               <span class="min-w-0 truncate">{{ item.model.name || item.model.id }}</span>
               <span class="shrink-0 text-meta text-text-muted">{{ item.model.tier }}</span>
             </button>
-          </div>
-        </div>
-      </Transition>
-
-      <!-- Grandchild menu: options for one model -->
-      <Transition name="fade">
-        <div
-          v-if="editingModel"
-          class="fixed z-[210] overflow-hidden rounded-ios border border-line bg-surface-1 p-2 shadow-ios-lg"
-          :style="grandMenuStyle"
-        >
-          <p class="mb-2 truncate px-1 text-caption font-semibold text-text-primary">
-            {{ modelLabel(editingModel.providerId, editingModel.modelId) }}
-          </p>
-          <label class="mb-2 flex items-center gap-2">
-            <span class="w-16 shrink-0 text-meta text-text-muted">{{ tr('Context') }}</span>
-            <input
-              v-model="editingModel.contextTokens"
-              type="number"
-              min="1"
-              class="h-8 min-w-0 flex-1 rounded border border-line bg-surface-2 px-2 text-meta text-text-primary outline-none focus:border-accent"
-              @keydown.enter="saveModelEditor"
-            >
-          </label>
-          <label class="mb-2 flex items-center gap-2">
-            <span class="w-16 shrink-0 text-meta text-text-muted">{{ tr('Max output') }}</span>
-            <input
-              v-model="editingModel.maxTokens"
-              type="number"
-              min="1"
-              class="h-8 min-w-0 flex-1 rounded border border-line bg-surface-2 px-2 text-meta text-text-primary outline-none focus:border-accent"
-              @keydown.enter="saveModelEditor"
-            >
-          </label>
-          <div class="flex justify-end gap-1.5">
-            <button type="button" class="capsule h-8 px-3 text-meta" @click="editingModel = null">{{ tr('Cancel') }}</button>
-            <button type="button" class="app-key-action h-8 px-3 text-meta" @click="saveModelEditor">{{ tr('Save') }}</button>
           </div>
         </div>
       </Transition>
@@ -544,16 +495,6 @@ onBeforeUnmount(() => {
               @click="applyReasoningOff(modelMenu.providerId, modelMenu.modelId)"
             >
               {{ tr('Reasoning off') }}
-            </button>
-
-            <div class="my-1 h-px bg-line" />
-
-            <button
-              type="button"
-              class="flex h-8 w-full items-center rounded-full px-2.5 text-caption text-text-primary transition-colors hover:bg-surface-2"
-              @click="openModelEditor(modelMenu.providerId, modelMenu.modelId)"
-            >
-              {{ tr('Adjust context & max output') }}
             </button>
           </div>
         </div>

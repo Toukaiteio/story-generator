@@ -13,6 +13,7 @@ const props = withDefaults(defineProps<{
   error?: string
   disabled?: boolean
   icon?: any
+  list?: string
 }>(), {
   modelValue: '',
   type: 'text',
@@ -50,6 +51,7 @@ const containerClass = computed(() => [
         :max="max"
         :step="step"
         :value="modelValue"
+        :list="list"
         :placeholder="translatedPlaceholder"
         :disabled="disabled"
         class="min-w-0 flex-1 bg-transparent text-body text-text-primary placeholder:text-text-muted outline-none"

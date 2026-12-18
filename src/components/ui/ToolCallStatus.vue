@@ -420,10 +420,10 @@ function copyDetail(event: MouseEvent) {
   background: transparent;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(60, 60, 67, 0.22);
+  background: var(--app-scrollbar);
   border-radius: 999px;
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(60, 60, 67, 0.34);
+  background: var(--app-scrollbar-hover);
 }
 </style>

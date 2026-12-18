@@ -281,14 +281,9 @@ function moveStateTo(state: ElementState, index: number) {
       </div>
 
       <div>
-        <p class="mb-2 flex items-center justify-between gap-1.5 text-meta font-medium text-text-muted">
-          <span class="flex items-center gap-1.5">
-            <CalendarClock :size="13" />
-            {{ tr('State timeline') }}
-          </span>
-          <button class="text-meta text-accent disabled:opacity-40" :disabled="busy" @click="retargetToTimeline">
-            {{ tr('Move here') }}
-          </button>
+        <p class="mb-2 flex items-center gap-1.5 text-meta font-medium text-text-muted">
+          <CalendarClock :size="13" />
+          {{ tr('State timeline') }}
         </p>
         <ol class="space-y-2">
           <li
@@ -307,21 +302,20 @@ function moveStateTo(state: ElementState, index: number) {
               <span v-if="state.status" class="rounded-full bg-accent-subtle px-2 py-0.5 text-meta text-accent">{{ tr(state.status) }}</span>
               <span v-if="state.location" class="text-meta text-text-muted">@{{ state.location }}</span>
               <span v-if="state.time" class="text-meta text-text-muted">{{ state.time }}</span>
-              <span v-if="!isStatusValidForKind(element.kind, state.status)" class="text-meta text-warning">{{ tr('status not valid for this kind') }}</span>
+              <span v-if="state.status && !isStatusValidForKind(element.kind, state.status)" class="text-meta text-warning">{{ tr('status not valid for this kind') }}</span>
             </div>
             <p class="mt-1.5 text-meta leading-relaxed text-text-secondary">{{ state.summary }}</p>
-            <div class="mt-1.5 flex flex-wrap items-center gap-1">
-              <span class="mr-1 text-meta text-text-muted">{{ tr('Move to') }}</span>
-              <button
-                v-for="(chapter, index) in chapters"
-                :key="`${state.id}-${chapter.id}`"
-                class="h-6 min-w-6 rounded-full px-1.5 text-meta font-semibold transition-colors"
-                :class="index === state.chapterIndex ? 'bg-accent text-text-inverse' : 'bg-surface-2 text-text-muted hover:bg-accent-subtle hover:text-accent'"
-                :title="formatChapterLabel(index)"
-                @click="moveStateTo(state, index)"
+            <div v-if="chapters.length" class="mt-2 flex items-center justify-end gap-1.5">
+              <select
+                :value="state.chapterIndex"
+                class="h-7 rounded-full bg-surface-2 px-2.5 text-2xs text-text-secondary outline-none"
+                @change="moveStateTo(state, Number(($event.target as HTMLSelectElement).value))"
               >
-                {{ index + 1 }}
-              </button>
+                <option v-if="state.chapterIndex < 0" :value="state.chapterIndex">{{ tr('Before story') }}</option>
+                <option v-for="(chapter, index) in chapters" :key="`${state.id}-${chapter.id}`" :value="index">
+                  {{ formatChapterLabel(index) }} · {{ chapter.title }}
+                </option>
+              </select>
             </div>
           </li>
         </ol>
