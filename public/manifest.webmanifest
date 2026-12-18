@@ -1,13 +1,13 @@
 {
   "name": "Story Generator",
   "short_name": "StoryGen",
-  "description": "Multi-agent novel writing workstation",
+  "description": "多 Agent 小说创作工作台，支持大纲规划、角色与元素追踪、行内 AI 编辑与审校润色。",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#F2F2F7",
-  "theme_color": "#F2F2F7",
+  "background_color": "#F3F1EC",
+  "theme_color": "#F3F1EC",
   "icons": [
     {
       "src": "./icon-192.png",

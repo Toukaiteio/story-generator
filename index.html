@@ -3,15 +3,61 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#F2F2F7" />
+    <meta name="theme-color" content="#F3F1EC" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Story Generator" />
+
+    <title>Story Generator · 多 Agent 小说创作工作台</title>
+    <meta name="description" content="多 Agent 小说创作工作台，支持大纲规划、角色与元素追踪、行内 AI 编辑与审校润色，数据保存在本地浏览器或关联文件夹。" />
+    <meta name="keywords" content="Story Generator,AI小说创作,多Agent写作,轻小说写作,故事大纲,小说编辑器" />
+    <meta name="author" content="Story Generator" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://writer.dys.asia/" />
+
+    <!-- QQ / Microdata -->
+    <meta itemprop="name" content="Story Generator · 多 Agent 小说创作工作台" />
+    <meta itemprop="description" content="多 Agent 小说创作工作台，支持大纲规划、角色与元素追踪、行内 AI 编辑与审校润色。" />
+    <meta itemprop="image" content="https://writer.dys.asia/share-icon.png" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:site_name" content="Story Generator" />
+    <meta property="og:url" content="https://writer.dys.asia/" />
+    <meta property="og:title" content="Story Generator · 多 Agent 小说创作工作台" />
+    <meta property="og:description" content="多 Agent 小说创作工作台，支持大纲规划、角色与元素追踪、行内 AI 编辑与审校润色。" />
+    <meta property="og:image" content="https://writer.dys.asia/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Story Generator — 多 Agent 小说创作工作台" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Story Generator · 多 Agent 小说创作工作台" />
+    <meta name="twitter:description" content="多 Agent 小说创作工作台，支持大纲规划、角色与元素追踪、行内 AI 编辑与审校润色。" />
+    <meta name="twitter:image" content="https://writer.dys.asia/og-image.png" />
+    <meta name="twitter:image:alt" content="Story Generator — 多 Agent 小说创作工作台" />
+
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
 
-    <title>Story Generator</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Story Generator",
+        "url": "https://writer.dys.asia/",
+        "description": "多 Agent 小说创作工作台，支持大纲规划、角色与元素追踪、行内 AI 编辑与审校润色。",
+        "applicationCategory": "WritingApplication",
+        "operatingSystem": "Web",
+        "inLanguage": ["zh-CN", "en"],
+        "image": "https://writer.dys.asia/og-image.png"
+      }
+    </script>
     <script>
       (function () {
         try {
@@ -22,7 +68,7 @@
           document.documentElement.classList.toggle('dark', dark)
           document.documentElement.dataset.theme = dark ? 'dark' : 'light'
           var meta = document.querySelector('meta[name="theme-color"]')
-          if (meta) meta.setAttribute('content', dark ? '#131316' : '#F2F2F7')
+          if (meta) meta.setAttribute('content', dark ? '#101012' : '#F3F1EC')
         } catch (error) {}
       })()
     </script>
@@ -33,12 +79,12 @@
         height: 100%;
         height: 100dvh;
         overflow: hidden;
-        background-color: #F2F2F7;
-        color: #1C1C1E;
+        background-color: #F3F1EC;
+        color: #1C1B19;
       }
       html.dark, html.dark body {
-        background-color: #131316;
-        color: #ECECF0;
+        background-color: #101012;
+        color: #ECEAE4;
       }
       #app {
         height: 100%;
