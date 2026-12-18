@@ -116,14 +116,17 @@ vi.mock('@/app', async () => {
     runStoryCreationAgent: (options: any) => mocks.creationTurn!(options),
     runStudioAgentTurn: (options: any) => mocks.turn!(options),
     decodeProviderModelRef: () => null,
-    toChatMessages: (list: any[]) => list.map(item => ({ role: item.role, content: item.content })),
+    toChatMessages: (list: any[]) => list.map(item => {
+      const blocks = item.workBlocks?.filter((block: any) => block.type === 'content' && block.text?.trim()).map((block: any) => block.text.trim())
+      return { role: item.role, content: blocks?.length ? blocks.join('\n\n') : item.content }
+    }),
     toStoredMessage: (role: string, content: string, reasoning = '', extras: any = {}) => ({
-      id: `stored-${role}-${content.length}`,
+      id: extras.id || `stored-${role}-${content.length}`,
       role,
       content,
       reasoning,
       ...extras,
-      timestamp: new Date().toISOString(),
+      timestamp: extras.timestamp || new Date().toISOString(),
     }),
     applyStudioProposal: mocks.applyProposal,
   }
@@ -288,6 +291,7 @@ describe('useStudioAgent', () => {
         workBlocks: [
           { id: 'b1', type: 'reasoning', text: 'Plan the chapter.', toolId: '' },
           { id: 'b2', type: 'tool', text: '', toolId: 't1', name: 'read_chapters', status: 'success' },
+          { id: 'b3', type: 'content', text: 'Checked the chapters.', toolId: '' },
         ],
       },
     ])
@@ -296,8 +300,64 @@ describe('useStudioAgent', () => {
     const agent = scope.run(() => useStudioAgent())!
     await flush()
 
-    expect(agent.messages.value[0].workBlocks?.map(block => block.type)).toEqual(['thinking', 'tool'])
+    expect(agent.messages.value[0].workBlocks?.map(block => block.type)).toEqual(['thinking', 'tool', 'content'])
     expect(agent.messages.value[0].workBlocks?.[1]).toMatchObject({ toolId: 't1', name: 'read_chapters', status: 'success' })
+    expect(agent.messages.value[0].workBlocks?.[2]).toMatchObject({ type: 'content', text: 'Checked the chapters.' })
+
+    scope.stop()
+  })
+
+  it('keeps interleaved prose, thinking, and tool calls in execution order', async () => {
+    mocks.turn = async (options: any) => {
+      options.onToolStatus({ callId: 't1', name: 'read_story_bible', status: 'running' })
+      options.onToolStatus({ callId: 't1', name: 'read_story_bible', status: 'success' })
+      options.onToken('Read the ')
+      options.onToken('bible first.')
+      options.onReasoningToken('Need to draft now.')
+      options.onToolStatus({ callId: 't2', name: 'write_chapter_draft', status: 'running' })
+      options.onToolStatus({ callId: 't2', name: 'write_chapter_draft', status: 'success' })
+      options.onToken('Draft saved.')
+      return { content: 'Draft saved.', messages: [] }
+    }
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    agent.draft.value = 'write chapter one'
+    await agent.send()
+
+    const blocks = agent.messages.value[1].workBlocks ?? []
+    expect(blocks.map(block => block.type)).toEqual(['tool', 'content', 'thinking', 'tool', 'content'])
+    expect(blocks[1].text).toBe('Read the bible first.')
+    expect(blocks[4].text).toBe('Draft saved.')
+
+    const calls = mocks.saveConversation.mock.calls
+    const saved = calls[calls.length - 1][1]
+    expect(saved[1].workBlocks.map((block: any) => block.type)).toEqual(['tool', 'content', 'reasoning', 'tool', 'content'])
+
+    scope.stop()
+  })
+
+  it('appends non-streamed final content after interleaved blocks without duplicating streamed text', async () => {
+    mocks.turn = async (options: any) => {
+      options.onToken('Checking chapters.')
+      options.onToolStatus({ callId: 't1', name: 'read_chapters', status: 'running' })
+      options.onToolStatus({ callId: 't1', name: 'read_chapters', status: 'success' })
+      return { content: 'All chapters checked.', messages: [] }
+    }
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    agent.draft.value = 'check chapters'
+    await agent.send()
+
+    const blocks = agent.messages.value[1].workBlocks ?? []
+    expect(blocks.map(block => block.type)).toEqual(['content', 'tool', 'content'])
+    expect(blocks[0].text).toBe('Checking chapters.')
+    expect(blocks[2].text).toBe('All chapters checked.')
 
     scope.stop()
   })
@@ -549,6 +609,110 @@ describe('useStudioAgent', () => {
     const calls = mocks.saveConversation.mock.calls
     const stored = calls[calls.length - 1][1]
     expect(stored[1].todoItems).toHaveLength(2)
+
+    scope.stop()
+  })
+
+  it('persists proposal decisions made after a turn finishes', async () => {
+    mocks.loadConversation.mockResolvedValueOnce([
+      {
+        id: 'm-1',
+        role: 'assistant',
+        content: 'Suggested a theme.',
+        timestamp: '2026-01-01T00:00:00.000Z',
+        proposals: [{
+          id: 'p-1',
+          kind: 'set_bible',
+          label: 'Update story bible',
+          detail: 'theme: grief',
+          before: 'theme: hope',
+          status: 'pending',
+          at: '2026-01-01T00:00:00.000Z',
+          payload: { kind: 'set_bible', theme: 'grief' },
+        }],
+      },
+    ])
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    mocks.saveConversation.mockClear()
+    await agent.decideProposal('p-1', true)
+    await flush()
+
+    expect(mocks.applyProposal).toHaveBeenCalledTimes(1)
+    expect(mocks.saveConversation).toHaveBeenCalledTimes(1)
+    const saved = mocks.saveConversation.mock.calls[0][1]
+    expect(saved[0].id).toBe('m-1')
+    expect(saved[0].timestamp).toBe('2026-01-01T00:00:00.000Z')
+    expect(saved[0].proposals[0].status).toBe('accepted')
+
+    scope.stop()
+  })
+
+  it('checkpoints in-progress assistant artifacts and reports saved messageCount', async () => {
+    let finishTurn: (() => void) | null = null
+    mocks.turn = async (options: any) => {
+      options.onToolStatus({ callId: 't1', name: 'read_story_bible', status: 'running' })
+      options.onToolStatus({ callId: 't1', name: 'read_story_bible', status: 'success' })
+      options.onToken('Halfway there.')
+      await new Promise<void>(resolve => { finishTurn = resolve })
+      return { content: 'Halfway there.', messages: [] }
+    }
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+    mocks.saveConversation.mockClear()
+    mocks.renameSession.mockClear()
+
+    agent.draft.value = 'Run a long task'
+    const turn = agent.send()
+    await flush()
+
+    // Initial save stores only the user message (messageCount = 1), checkpoint stores both (2).
+    const firstRename = mocks.renameSession.mock.calls[0] as unknown as [string, string, number]
+    expect(firstRename[2]).toBe(1)
+
+    const latestSaved = mocks.saveConversation.mock.calls[mocks.saveConversation.mock.calls.length - 1][1]
+    expect(latestSaved).toHaveLength(2)
+    expect(latestSaved[1].content).toBe('Halfway there.')
+    expect(latestSaved[1].workBlocks.map((block: any) => block.type)).toEqual(['tool', 'content'])
+
+    finishTurn!()
+    await turn
+
+    scope.stop()
+  })
+
+  it('keeps multi-round content blocks in history passed to the next turn', async () => {
+    const histories: any[] = []
+    mocks.turn = async (options: any) => {
+      histories.push(options.history)
+      if (histories.length === 1) {
+        options.onToken('Round one note.')
+        options.onToolStatus({ callId: 't1', name: 'read_chapters', status: 'running' })
+        options.onToolStatus({ callId: 't1', name: 'read_chapters', status: 'success' })
+        options.onToken('Round two final.')
+        return { content: 'Round two final.', messages: [] }
+      }
+      return { content: 'Done.', messages: [] }
+    }
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    agent.draft.value = 'first'
+    await agent.send()
+    agent.draft.value = 'second'
+    await agent.send()
+
+    expect(histories[1]).toEqual([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'Round one note.\n\nRound two final.' },
+    ])
 
     scope.stop()
   })

@@ -15,12 +15,19 @@ export interface ToolRow {
   detail?: string
   /** Human-readable failure reason extracted from the tool result JSON. */
   message?: string
+  startedAt?: number
+  endedAt?: number
 }
 
 export type TimelineRow =
   | { id: string; type: 'thinking'; block: AgentWorkBlock }
+  | { id: string; type: 'content'; block: AgentWorkBlock }
   | { id: string; type: 'tool'; tool: ToolRow }
   | { id: string; type: 'proposal'; tool: ToolRow; proposal?: AgentProposalEntry }
+
+export type TimelineSegment =
+  | { id: string; type: 'work'; rows: TimelineRow[]; startedAt?: number; endedAt?: number }
+  | { id: string; type: 'content'; text: string }
 
 const TOOL_ROWS: Record<string, { kind: ToolRowKind; object: string }> = {
   read_story_bible: { kind: 'read', object: 'Story bible' },
@@ -142,29 +149,38 @@ export function proposalSummary(entry: AgentProposalEntry): string {
 
 type RawEntry =
   | { id: string; type: 'thinking'; block: AgentWorkBlock }
+  | { id: string; type: 'content'; block: AgentWorkBlock }
   | { id: string; type: 'tool'; rawName: string; tool: ToolRow }
 
 export function resolveWorkTimeline(
   blocks?: AgentWorkBlock[],
   items?: ToolCallStatusItem[],
   proposals: AgentProposalEntry[] = [],
+  options: { live?: boolean } = {},
 ): { rows: TimelineRow[]; unmatchedProposals: AgentProposalEntry[] } {
   const raw: RawEntry[] = blocks?.length
     ? blocks.flatMap<RawEntry>(block => {
       if (block.type === 'thinking') {
-        if (!block.endedAt) return []
+        if (options.live && !block.endedAt) return []
         return [{ id: block.id, type: 'thinking', block }]
       }
+      if (block.type === 'content') {
+        if (!block.text?.trim()) return []
+        return [{ id: block.id, type: 'content', block }]
+      }
+      const tool = toToolRow({
+        id: block.toolId ?? block.id,
+        name: block.name ?? '',
+        status: block.status ?? 'success',
+        detail: block.detail,
+      })
+      if (typeof block.startedAt === 'number') tool.startedAt = block.startedAt
+      if (typeof block.endedAt === 'number') tool.endedAt = block.endedAt
       return [{
         id: block.id,
         type: 'tool',
         rawName: block.name ?? '',
-        tool: toToolRow({
-          id: block.toolId ?? block.id,
-          name: block.name ?? '',
-          status: block.status ?? 'success',
-          detail: block.detail,
-        }),
+        tool,
       }]
     })
     : (items ?? []).map(item => ({
@@ -207,7 +223,7 @@ export function resolveWorkTimeline(
   }
 
   const rows: TimelineRow[] = raw.map((entry, idx) => {
-    if (entry.type === 'thinking') return entry
+    if (entry.type === 'thinking' || entry.type === 'content') return entry
     const proposal = proposalByIndex.get(idx)
     if (proposal || isProposalTool(entry.tool)) {
       return { id: entry.id, type: 'proposal', tool: entry.tool, ...(proposal ? { proposal } : {}) }
@@ -219,4 +235,42 @@ export function resolveWorkTimeline(
     rows,
     unmatchedProposals: proposals.filter(proposal => !matchedProposalIds.has(proposal.id)),
   }
+}
+
+export function segmentTimeline(rows: TimelineRow[]): TimelineSegment[] {
+  const segments: TimelineSegment[] = []
+  let workRows: TimelineRow[] = []
+  let workStarts: number[] = []
+  let workEnds: number[] = []
+
+  const flushWork = () => {
+    if (!workRows.length) return
+    segments.push({
+      id: `work-${workRows[0].id}`,
+      type: 'work',
+      rows: workRows,
+      ...(workStarts.length ? { startedAt: Math.min(...workStarts) } : {}),
+      ...(workEnds.length ? { endedAt: Math.max(...workEnds) } : {}),
+    })
+    workRows = []
+    workStarts = []
+    workEnds = []
+  }
+
+  for (const row of rows) {
+    if (row.type === 'content') {
+      const text = row.block.text ?? ''
+      if (!text.trim()) continue
+      flushWork()
+      segments.push({ id: row.id, type: 'content', text })
+      continue
+    }
+    workRows.push(row)
+    const start = row.type === 'thinking' ? row.block.startedAt : row.tool.startedAt
+    const end = row.type === 'thinking' ? row.block.endedAt : row.tool.endedAt
+    if (typeof start === 'number') workStarts.push(start)
+    if (typeof end === 'number') workEnds.push(end)
+  }
+  flushWork()
+  return segments
 }

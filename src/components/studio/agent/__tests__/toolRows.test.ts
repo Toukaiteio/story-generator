@@ -17,7 +17,7 @@ vi.mock('@/i18n', () => ({
   formatChapterLabel: (index: number) => `Ch ${index + 1}`,
 }))
 
-import { proposalSummary, resolveWorkTimeline } from '../toolRows'
+import { proposalSummary, resolveWorkTimeline, segmentTimeline } from '../toolRows'
 
 function makeProposal(overrides: Partial<AgentProposalEntry> & { id: string }): AgentProposalEntry {
   return {
@@ -130,5 +130,48 @@ describe('resolveWorkTimeline', () => {
     })
     expect(proposalSummary(charProposal)).toBe('Tono Izumi (protagonist)')
     expect(proposalSummary(bibleProposal)).toBe('Cozy · Slice of life')
+  })
+
+  it('keeps interleaved content blocks in place and segments contiguous work runs', () => {
+    const blocks: AgentWorkBlock[] = [
+      { id: 't1', type: 'thinking', text: 'Plan first', startedAt: 100, endedAt: 150 },
+      { id: 'c1', type: 'tool', toolId: 'call-1', name: 'read_story_bible', status: 'success', startedAt: 150, endedAt: 200 },
+      { id: 'p1', type: 'content', text: 'I read the bible.' },
+      { id: 'ws', type: 'content', text: '   \n  ' },
+      { id: 'c2', type: 'tool', toolId: 'call-2', name: 'write_chapter_draft', status: 'success', startedAt: 300, endedAt: 420 },
+      { id: 'c3', type: 'tool', toolId: 'call-3', name: 'read_chapter_content', status: 'success', startedAt: 420, endedAt: 460 },
+      { id: 'p2', type: 'content', text: 'Draft written and checked.' },
+    ]
+    const proposal = makeProposal({
+      id: 'prop-1',
+      toolId: 'call-2',
+      label: 'Chapter draft',
+      proposal: { kind: 'set_chapter_content', chapterIndex: 1, content: 'Draft' },
+    })
+
+    const timeline = resolveWorkTimeline(blocks, undefined, [proposal])
+    expect(timeline.unmatchedProposals).toEqual([])
+    expect(timeline.rows.map(row => row.type)).toEqual(['thinking', 'tool', 'content', 'proposal', 'tool', 'content'])
+
+    const segments = segmentTimeline(timeline.rows)
+    expect(segments.map(seg => seg.type)).toEqual(['work', 'content', 'work', 'content'])
+    expect(segments[0]).toMatchObject({ type: 'work', startedAt: 100, endedAt: 200 })
+    expect(segments[1]).toMatchObject({ type: 'content', text: 'I read the bible.' })
+    expect(segments[2]).toMatchObject({ type: 'work', startedAt: 300, endedAt: 460 })
+    if (segments[2].type === 'work') {
+      expect(segments[2].rows.map(row => row.type)).toEqual(['proposal', 'tool'])
+    }
+    expect(segments[3]).toMatchObject({ type: 'content', text: 'Draft written and checked.' })
+  })
+
+  it('hides open thinking blocks only during live runs and keeps them on restored messages', () => {
+    const blocks: AgentWorkBlock[] = [
+      { id: 't1', type: 'thinking', text: 'Interrupted reasoning', startedAt: 100 },
+      { id: 'c1', type: 'tool', toolId: 'call-1', name: 'read_story_bible', status: 'success' },
+    ]
+
+    expect(resolveWorkTimeline(blocks, undefined, [], { live: true }).rows.map(row => row.type)).toEqual(['tool'])
+    expect(resolveWorkTimeline(blocks, undefined, [], { live: false }).rows.map(row => row.type)).toEqual(['thinking', 'tool'])
+    expect(resolveWorkTimeline(blocks).rows.map(row => row.type)).toEqual(['thinking', 'tool'])
   })
 })

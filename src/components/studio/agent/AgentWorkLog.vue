@@ -16,7 +16,7 @@ import {
 import type { ToolCallStatusItem } from '@/components/ui/ToolCallStatus.vue'
 import type { AgentProposalEntry, AgentWorkBlock } from '@/composables/useStudioAgent'
 import AgentProposalCard from './AgentProposalCard.vue'
-import { resolveWorkTimeline, TOOL_VERBS, type ToolRowKind } from './toolRows'
+import { resolveWorkTimeline, TOOL_VERBS, type TimelineRow, type ToolRowKind } from './toolRows'
 import { i18n, translatePhrase } from '@/i18n'
 
 const props = defineProps<{
@@ -24,6 +24,11 @@ const props = defineProps<{
   /** Legacy transcripts only stored tool rows; render them as a flat timeline. */
   items?: ToolCallStatusItem[]
   proposals?: AgentProposalEntry[]
+  /** Pre-resolved rows for one contiguous work segment in an interleaved turn. */
+  rows?: TimelineRow[]
+  startedAt?: number
+  endedAt?: number
+  live?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -43,10 +48,14 @@ const ICONS: Record<ToolRowKind, any> = {
   plan: ListChecks,
 }
 
-const timeline = computed(() => resolveWorkTimeline(props.blocks, props.items, props.proposals))
-const rows = computed(() => timeline.value.rows)
+const rows = computed(() =>
+  (props.rows ?? resolveWorkTimeline(props.blocks, props.items, props.proposals, { live: props.live }).rows)
+    .filter(row => row.type !== 'content'),
+)
 
-const toolRows = computed(() => rows.value.flatMap(row => row.type === 'thinking' ? [] : [row.tool]))
+const toolRows = computed(() => rows.value.flatMap(row =>
+  row.type === 'tool' || row.type === 'proposal' ? [row.tool] : [],
+))
 const readCount = computed(() => toolRows.value.filter(row => row.kind === 'read').length)
 const actionCount = computed(() => toolRows.value.length - readCount.value)
 const failureCount = computed(() => rows.value.filter(row =>
@@ -72,6 +81,9 @@ function formatDuration(ms: number) {
 }
 
 const duration = computed(() => {
+  if (typeof props.startedAt === 'number' && typeof props.endedAt === 'number' && props.endedAt >= props.startedAt) {
+    return formatDuration(props.endedAt - props.startedAt)
+  }
   const blocks = props.blocks ?? []
   const starts = blocks.map(block => block.startedAt).filter((value): value is number => typeof value === 'number')
   const ends = blocks.map(block => block.endedAt).filter((value): value is number => typeof value === 'number')
@@ -89,6 +101,7 @@ function thinkingLabel(block: AgentWorkBlock) {
 <template>
   <div v-if="rows.length" class="min-w-0">
     <button
+      v-if="toolRows.length"
       type="button"
       class="flex w-full min-w-0 items-center gap-1 py-0.5 text-meta font-medium text-text-muted hover:text-text-secondary"
       @click="open = !open"
@@ -102,7 +115,7 @@ function thinkingLabel(block: AgentWorkBlock) {
       <span v-if="failureCount" class="shrink-0 text-danger">· {{ tr('{count} failed').replace('{count}', String(failureCount)) }}</span>
     </button>
 
-    <div v-if="open" class="mt-0.5">
+    <div v-if="!toolRows.length || open" :class="toolRows.length ? 'mt-0.5' : ''">
       <template v-for="row in rows" :key="row.id">
         <details v-if="row.type === 'thinking'" class="group min-w-0">
           <summary class="flex h-6 cursor-pointer list-none items-center gap-1.5 pl-1 text-meta text-text-muted hover:text-text-secondary [&::-webkit-details-marker]:hidden">
@@ -124,7 +137,7 @@ function thinkingLabel(block: AgentWorkBlock) {
           @decline="row.proposal && emit('declineProposal', row.proposal.id)"
         />
 
-        <div v-else class="min-w-0">
+        <div v-else-if="row.type === 'tool'" class="min-w-0">
           <div
             class="flex h-6 min-w-0 items-center gap-1.5 pl-1 text-meta"
             :title="row.tool.status === 'error' || row.tool.status === 'warning' || row.tool.status === 'cancelled' ? row.tool.message || row.tool.detail : undefined"

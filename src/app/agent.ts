@@ -610,11 +610,19 @@ export function useAgentConversations(options: {
   }
 }
 
+function messageHistoryText(message: StoredVibeChatMessage): string {
+  const contentBlocks = message.workBlocks
+    ?.filter(block => block.type === 'content' && block.text?.trim())
+    .map(block => block.text.trim())
+  if (contentBlocks?.length) return contentBlocks.join('\n\n')
+  return message.content
+}
+
 /** Converts transcript messages into the shape runAgentLoop expects. */
 export function toChatMessages(messages: StoredVibeChatMessage[]): ChatMessage[] {
   return messages
     .filter(message => message.role === 'user' || message.role === 'assistant')
-    .map(message => ({ role: message.role, content: message.content }))
+    .map(message => ({ role: message.role, content: messageHistoryText(message) }))
 }
 
 /** Wraps a plain chat message for persistence, carrying its work artifacts. */
@@ -622,10 +630,13 @@ export function toStoredMessage(
   role: StoredVibeChatMessage['role'],
   content: string,
   reasoning = '',
-  extras: Pick<StoredVibeChatMessage, 'toolStatuses' | 'proposals' | 'workBlocks' | 'todoItems'> = {},
+  extras: Pick<StoredVibeChatMessage, 'toolStatuses' | 'proposals' | 'workBlocks' | 'todoItems'> & {
+    id?: string
+    timestamp?: string
+  } = {},
 ): StoredVibeChatMessage {
   return {
-    id: generateId(),
+    id: extras.id || generateId(),
     role,
     content,
     ...(reasoning ? { reasoning } : {}),
@@ -633,7 +644,7 @@ export function toStoredMessage(
     ...(extras.workBlocks?.length ? { workBlocks: extras.workBlocks } : {}),
     ...(extras.proposals?.length ? { proposals: extras.proposals } : {}),
     ...(extras.todoItems?.length ? { todoItems: extras.todoItems } : {}),
-    timestamp: new Date().toISOString(),
+    timestamp: extras.timestamp || new Date().toISOString(),
   }
 }
 

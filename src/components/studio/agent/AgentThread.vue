@@ -6,7 +6,7 @@ import AgentQuestionCard from './AgentQuestionCard.vue'
 import AgentProposalCard from './AgentProposalCard.vue'
 import AgentWorkLog from './AgentWorkLog.vue'
 import TodoListStatus from '@/components/ui/TodoListStatus.vue'
-import { resolveWorkTimeline } from './toolRows'
+import { resolveWorkTimeline, segmentTimeline, type TimelineSegment } from './toolRows'
 import type { AgentMessage, PendingQuestion } from '@/composables/useStudioAgent'
 import { i18n, translatePhrase } from '@/i18n'
 
@@ -70,19 +70,59 @@ function contentOf(message: AgentMessage) {
   if (content.trim()) return content
   return message.pending ? props.streaming : ''
 }
-/** Messages with tools get the chronological work timeline above the final prose. */
+/** Messages with tools get the chronological work timeline. */
 function hasToolWork(message: AgentMessage) {
   return Boolean(message.toolStatuses?.length || message.workBlocks?.some(block => block.type === 'tool'))
 }
-function unmatchedProposals(message: AgentMessage) {
-  if (!message.proposals?.length) return []
-  if (!hasToolWork(message)) return message.proposals
-  return resolveWorkTimeline(message.workBlocks, message.toolStatuses, message.proposals).unmatchedProposals
+
+interface MessageTimelineView {
+  segments: TimelineSegment[]
+  hasContentSegments: boolean
+  unmatchedProposals: NonNullable<AgentMessage['proposals']>
 }
+
+const messageTimelines = computed(() => {
+  const map = new Map<string, MessageTimelineView>()
+  for (const message of props.messages) {
+    if (message.role !== 'assistant') continue
+    const timeline = resolveWorkTimeline(
+      message.workBlocks,
+      message.toolStatuses,
+      message.proposals,
+      { live: Boolean(message.pending && props.busy) },
+    )
+    const reasoning = message.reasoning?.trim()
+    const rows = timeline.rows.filter(row => {
+      if (row.type !== 'content') return true
+      const text = row.block.text?.trim() ?? ''
+      if (!text) return false
+      return !(reasoning && text === reasoning)
+    })
+    const segments = segmentTimeline(rows)
+    map.set(message.id, {
+      segments,
+      hasContentSegments: segments.some(segment => segment.type === 'content'),
+      unmatchedProposals: hasToolWork(message)
+        ? timeline.unmatchedProposals
+        : (message.proposals ?? []),
+    })
+  }
+  return map
+})
+
+function viewOf(message: AgentMessage): MessageTimelineView {
+  return messageTimelines.value.get(message.id) ?? {
+    segments: [],
+    hasContentSegments: false,
+    unmatchedProposals: message.proposals ?? [],
+  }
+}
+
 function hasAssistantBody(message: AgentMessage) {
   return Boolean(
     contentOf(message).trim()
     || hasToolWork(message)
+    || viewOf(message).hasContentSegments
     || message.todoItems?.length
     || message.reasoning?.trim()
     || message.proposals?.length,
@@ -145,26 +185,51 @@ onMounted(scrollToBottom)
             <Bot :size="13" class="text-accent" />
             <span class="font-medium text-text-secondary">{{ tr('Agent') }}</span>
           </div>
-          <AgentWorkLog
-            v-if="hasToolWork(message)"
-            :blocks="message.workBlocks"
-            :items="message.toolStatuses"
-            :proposals="message.proposals"
-            class="mb-1"
-            @accept-proposal="emit('acceptProposal', $event)"
-            @decline-proposal="emit('declineProposal', $event)"
-          />
+          <template v-if="viewOf(message).hasContentSegments">
+            <template v-for="seg in viewOf(message).segments" :key="seg.id">
+              <AgentWorkLog
+                v-if="seg.type === 'work'"
+                :rows="seg.rows"
+                :started-at="seg.startedAt"
+                :ended-at="seg.endedAt"
+                class="my-1"
+                @accept-proposal="emit('acceptProposal', $event)"
+                @decline-proposal="emit('declineProposal', $event)"
+              />
+              <AgentMarkdown v-else :text="seg.text" class="my-1" />
+            </template>
 
-          <TodoListStatus
-            v-if="message.todoItems?.length"
-            :items="message.todoItems"
-            :live="Boolean(message.pending && props.busy)"
-            class="my-1.5"
-          />
+            <TodoListStatus
+              v-if="message.todoItems?.length"
+              :items="message.todoItems"
+              :live="Boolean(message.pending && props.busy)"
+              class="my-1.5"
+            />
+          </template>
 
-          <AgentMarkdown v-if="contentOf(message).trim()" :text="contentOf(message)" />
+          <template v-else>
+            <AgentWorkLog
+              v-if="hasToolWork(message)"
+              :blocks="message.workBlocks"
+              :items="message.toolStatuses"
+              :proposals="message.proposals"
+              :live="Boolean(message.pending && props.busy)"
+              class="mb-1"
+              @accept-proposal="emit('acceptProposal', $event)"
+              @decline-proposal="emit('declineProposal', $event)"
+            />
 
-          <details v-if="message.reasoning && !hasToolWork(message)" class="mt-1.5 rounded-ios border border-[var(--app-border-faint)] bg-surface-2/45 px-2.5 py-1.5">
+            <TodoListStatus
+              v-if="message.todoItems?.length"
+              :items="message.todoItems"
+              :live="Boolean(message.pending && props.busy)"
+              class="my-1.5"
+            />
+
+            <AgentMarkdown v-if="contentOf(message).trim()" :text="contentOf(message)" />
+          </template>
+
+          <details v-if="message.reasoning && !hasToolWork(message) && !viewOf(message).segments.some(seg => seg.type === 'work')" class="mt-1.5 rounded-ios border border-[var(--app-border-faint)] bg-surface-2/45 px-2.5 py-1.5">
             <summary class="flex cursor-pointer list-none items-center gap-1.5 text-meta text-text-muted hover:text-text-secondary [&::-webkit-details-marker]:hidden">
               <ChevronRight :size="12" class="shrink-0 transition-transform [[open]_&]:rotate-90" />
               <Sparkles :size="12" class="shrink-0" />
@@ -174,9 +239,9 @@ onMounted(scrollToBottom)
             <p class="mt-1.5 whitespace-pre-wrap border-t border-[var(--app-border-hairline)] pt-1.5 text-meta leading-relaxed text-text-muted">{{ message.reasoning }}</p>
           </details>
 
-          <div v-if="unmatchedProposals(message).length" class="mt-1 space-y-0.5">
+          <div v-if="viewOf(message).unmatchedProposals.length" class="mt-1 space-y-0.5">
             <AgentProposalCard
-              v-for="proposal in unmatchedProposals(message)"
+              v-for="proposal in viewOf(message).unmatchedProposals"
               :key="proposal.id"
               :proposal="proposal"
               @accept="emit('acceptProposal', proposal.id)"

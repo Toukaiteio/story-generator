@@ -230,14 +230,37 @@ function normalizeHistoryIndex(raw: any, projectId: string, scopeKey: string): S
   }
 }
 
+const historyLocks = new Map<string, Promise<unknown>>()
+
+function withHistoryLock<T>(projectId: string, scopeKey: string, task: () => Promise<T>): Promise<T> {
+  const lockKey = `${projectId}::${scopeKey}`
+  const prev = historyLocks.get(lockKey) ?? Promise.resolve()
+  const run = prev.catch(() => undefined).then(task)
+  const tail = run.finally(() => {
+    if (historyLocks.get(lockKey) === tail) historyLocks.delete(lockKey)
+  })
+  historyLocks.set(lockKey, tail)
+  return run
+}
+
+function recordTimestamp(record: StoredVibeConversation | null | undefined): number {
+  const parsed = Date.parse(record?.updatedAt ?? '')
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 export async function loadVibeConversation(projectId: string, _directoryPath: string | undefined, key: string) {
   if (!projectId || !key) return null
 
-  const fsRecord = await readVibeChatFromActiveRoot<StoredVibeConversation>(projectId, key)
-  if (fsRecord) return fsRecord
-
   const storageKey = localStorageKey(projectId, key)
-  const idbRecord = await idbGetKv<StoredVibeConversation>(storageKey)
+  const [fsRecord, idbRecord] = await Promise.all([
+    readVibeChatFromActiveRoot<StoredVibeConversation>(projectId, key),
+    idbGetKv<StoredVibeConversation>(storageKey),
+  ])
+
+  if (fsRecord && idbRecord) {
+    return recordTimestamp(idbRecord) > recordTimestamp(fsRecord) ? idbRecord : fsRecord
+  }
+  if (fsRecord) return fsRecord
   if (idbRecord) return idbRecord
 
   try {
@@ -353,29 +376,31 @@ export async function createVibeConversationHistoryEntry(
     topic?: string
   }
 ) {
-  const entries = await listVibeConversationHistory(projectId, directoryPath, scopeKey)
-  const now = new Date().toISOString()
-  const entry: VibeConversationHistoryEntry = {
-    id: createConversationId(),
-    scopeKey,
-    storageKey: '',
-    category: metadata.category,
-    event: metadata.event,
-    topic: (metadata.topic || '').trim(),
-    createdAt: now,
-    updatedAt: now,
-    messageCount: 0,
-  }
-  entry.storageKey = sessionStorageKey(scopeKey, entry.id)
-  const nextEntries = [entry, ...entries]
-  await saveHistoryIndex(projectId, directoryPath, scopeKey, {
-    version: 1,
-    projectId,
-    scopeKey,
-    entries: nextEntries,
-    updatedAt: now,
+  return withHistoryLock(projectId, scopeKey, async () => {
+    const entries = await listVibeConversationHistory(projectId, directoryPath, scopeKey)
+    const now = new Date().toISOString()
+    const entry: VibeConversationHistoryEntry = {
+      id: createConversationId(),
+      scopeKey,
+      storageKey: '',
+      category: metadata.category,
+      event: metadata.event,
+      topic: (metadata.topic || '').trim(),
+      createdAt: now,
+      updatedAt: now,
+      messageCount: 0,
+    }
+    entry.storageKey = sessionStorageKey(scopeKey, entry.id)
+    const nextEntries = [entry, ...entries]
+    await saveHistoryIndex(projectId, directoryPath, scopeKey, {
+      version: 1,
+      projectId,
+      scopeKey,
+      entries: nextEntries,
+      updatedAt: now,
+    })
+    return entry
   })
-  return entry
 }
 
 export async function ensureVibeConversationHistory(
@@ -421,19 +446,21 @@ export async function updateVibeConversationHistoryEntry(
   conversationId: string,
   patch: Partial<Pick<VibeConversationHistoryEntry, 'topic' | 'updatedAt' | 'messageCount' | 'category' | 'event'>>
 ) {
-  const indexPayload = await readHistoryIndexPayload(projectId, directoryPath, scopeKey)
-  const index = normalizeHistoryIndex(indexPayload, projectId, scopeKey)
-  const entry = index.entries.find(item => item.id === conversationId)
-  if (!entry) return null
+  return withHistoryLock(projectId, scopeKey, async () => {
+    const indexPayload = await readHistoryIndexPayload(projectId, directoryPath, scopeKey)
+    const index = normalizeHistoryIndex(indexPayload, projectId, scopeKey)
+    const entry = index.entries.find(item => item.id === conversationId)
+    if (!entry) return null
 
-  if (typeof patch.topic === 'string') entry.topic = patch.topic.trim()
-  if (typeof patch.category === 'string') entry.category = patch.category
-  if (typeof patch.event === 'string') entry.event = patch.event
-  if (Number.isFinite(Number(patch.messageCount))) entry.messageCount = Math.max(0, Number(patch.messageCount))
-  entry.updatedAt = typeof patch.updatedAt === 'string' ? patch.updatedAt : new Date().toISOString()
+    if (typeof patch.topic === 'string') entry.topic = patch.topic.trim()
+    if (typeof patch.category === 'string') entry.category = patch.category
+    if (typeof patch.event === 'string') entry.event = patch.event
+    if (Number.isFinite(Number(patch.messageCount))) entry.messageCount = Math.max(0, Number(patch.messageCount))
+    entry.updatedAt = typeof patch.updatedAt === 'string' ? patch.updatedAt : new Date().toISOString()
 
-  const persisted = await saveHistoryIndex(projectId, directoryPath, scopeKey, index)
-  return persisted.entries.find(item => item.id === conversationId) ?? null
+    const persisted = await saveHistoryIndex(projectId, directoryPath, scopeKey, index)
+    return persisted.entries.find(item => item.id === conversationId) ?? null
+  })
 }
 
 export async function removeVibeConversationHistoryEntry(
@@ -442,13 +469,15 @@ export async function removeVibeConversationHistoryEntry(
   scopeKey: string,
   conversationId: string
 ) {
-  const indexPayload = await readHistoryIndexPayload(projectId, directoryPath, scopeKey)
-  const index = normalizeHistoryIndex(indexPayload, projectId, scopeKey)
-  const target = index.entries.find(item => item.id === conversationId)
-  if (!target) return false
+  return withHistoryLock(projectId, scopeKey, async () => {
+    const indexPayload = await readHistoryIndexPayload(projectId, directoryPath, scopeKey)
+    const index = normalizeHistoryIndex(indexPayload, projectId, scopeKey)
+    const target = index.entries.find(item => item.id === conversationId)
+    if (!target) return false
 
-  index.entries = index.entries.filter(item => item.id !== conversationId)
-  await saveHistoryIndex(projectId, directoryPath, scopeKey, index)
-  await deleteVibeConversation(projectId, directoryPath, target.storageKey)
-  return true
+    index.entries = index.entries.filter(item => item.id !== conversationId)
+    await saveHistoryIndex(projectId, directoryPath, scopeKey, index)
+    await deleteVibeConversation(projectId, directoryPath, target.storageKey)
+    return true
+  })
 }

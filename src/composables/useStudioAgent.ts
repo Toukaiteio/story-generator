@@ -44,7 +44,7 @@ export interface AgentProposalEntry {
 /** One ordered event in the assistant's work timeline. */
 export interface AgentWorkBlock {
   id: string
-  type: 'thinking' | 'tool'
+  type: 'thinking' | 'tool' | 'content'
   text?: string
   toolId?: string
   name?: string
@@ -249,7 +249,7 @@ function fromStoredProposal(item: StoredAgentProposal): AgentProposalEntry {
 function toStoredWorkBlock(block: AgentWorkBlock): StoredVibeChatMessageBlock {
   return {
     id: block.id,
-    type: block.type === 'tool' ? 'tool' : 'reasoning',
+    type: block.type === 'thinking' ? 'reasoning' : block.type,
     text: block.text ?? '',
     toolId: block.toolId ?? '',
     ...(block.name ? { name: block.name } : {}),
@@ -260,11 +260,10 @@ function toStoredWorkBlock(block: AgentWorkBlock): StoredVibeChatMessageBlock {
   }
 }
 
-function fromStoredWorkBlock(block: StoredVibeChatMessageBlock): AgentWorkBlock | null {
-  if (block.type === 'content') return null
+function fromStoredWorkBlock(block: StoredVibeChatMessageBlock): AgentWorkBlock {
   return {
     id: block.id,
-    type: block.type === 'tool' ? 'tool' : 'thinking',
+    type: block.type === 'reasoning' ? 'thinking' : block.type,
     ...(block.text ? { text: block.text } : {}),
     ...(block.toolId ? { toolId: block.toolId } : {}),
     ...(block.name ? { name: block.name } : {}),
@@ -306,9 +305,19 @@ let pendingDraftSession = false
 let activeScopes = 0
 let projectWatcherBound = false
 let legacyCreationMigrated = false
+let checkpointTimer: ReturnType<typeof setTimeout> | null = null
+let saveChain: Promise<void> = Promise.resolve()
+
+function clearCheckpointTimer() {
+  if (checkpointTimer !== null) {
+    clearTimeout(checkpointTimer)
+    checkpointTimer = null
+  }
+}
 
 /** Test hook: clears the shared transcript state between cases. */
 export function resetStudioAgentState() {
+  clearCheckpointTimer()
   controller?.abort()
   controller = null
   sessions.value = []
@@ -334,6 +343,7 @@ export function resetStudioAgentState() {
   activeScopes = 0
   projectWatcherBound = false
   legacyCreationMigrated = false
+  saveChain = Promise.resolve()
 }
 
 export function useStudioAgent() {
@@ -362,6 +372,7 @@ export function useStudioAgent() {
 
   /** Clears the live run UI only; transcript artifacts stay on their messages. */
   function resetRunState() {
+    clearCheckpointTimer()
     streaming.value = ''
     reasoning.value = ''
     pendingQuestion.value = null
@@ -410,7 +421,10 @@ export function useStudioAgent() {
     if (!completedCreation) return null
     const assistantText = stored
       .filter(msg => msg.role === 'assistant')
-      .map(msg => msg.content)
+      .flatMap(msg => [
+        msg.content,
+        ...(msg.workBlocks?.filter(block => block.type === 'content').map(block => block.text) ?? []),
+      ])
       .join('\n')
     const matched = list.find(item =>
       item.name
@@ -538,28 +552,65 @@ export function useStudioAgent() {
     syncActiveBucket()
   }
 
-  function serializeMessages(): StoredVibeChatMessage[] {
-    return messages.value
-      .filter(message => !message.pending)
-      .map(message => toStoredMessage(message.role, message.content, message.reasoning, {
-        toolStatuses: message.toolStatuses,
-        workBlocks: message.workBlocks?.map(toStoredWorkBlock),
-        proposals: (message.proposals ?? []).map(toStoredProposal),
-        todoItems: message.todoItems,
-      }))
+  function hasPendingProgress(message: AgentMessage): boolean {
+    return Boolean(
+      message.toolStatuses?.length
+      || message.workBlocks?.length
+      || message.proposals?.length
+      || message.todoItems?.length
+      || message.reasoning?.trim()
+      || (message === activeAssistant && (streaming.value.trim() || reasoning.value.trim())),
+    )
   }
 
-  async function saveActive() {
-    if (!messages.value.length) return
-    await ensureSession()
-    const store = activeConversations()
-    const entry = sessions.value.find(item => item.id === activeSessionId.value)
-    if (!entry) return
-    const stored = serializeMessages()
-    await store.saveConversation(entry.storageKey, stored)
-    await store.renameSession(entry.id, deriveTopic(messages.value), messages.value.length)
-    sessions.value = await store.listHistory()
-    syncActiveBucket()
+  function serializeMessages(options: { includePending?: boolean } = {}): StoredVibeChatMessage[] {
+    return messages.value
+      .filter(message => !message.pending || (Boolean(options.includePending) && hasPendingProgress(message)))
+      .map(message => {
+        const isLive = Boolean(message.pending && message === activeAssistant)
+        const content = message.content || (isLive ? streaming.value.trim() : '')
+        const reasoningText = message.reasoning || (isLive ? reasoning.value.trim() || undefined : undefined)
+        return toStoredMessage(message.role, content, reasoningText, {
+          id: message.id,
+          timestamp: message.timestamp,
+          toolStatuses: message.toolStatuses,
+          workBlocks: message.workBlocks?.map(toStoredWorkBlock),
+          proposals: (message.proposals ?? []).map(toStoredProposal),
+          todoItems: message.todoItems,
+        })
+      })
+  }
+
+  function saveActive(options: { includePending?: boolean } = {}): Promise<void> {
+    if (!messages.value.length) return Promise.resolve()
+    const run = saveChain.catch(() => undefined).then(async () => {
+      if (!messages.value.length) return
+      await ensureSession()
+      const store = activeConversations()
+      const entry = sessions.value.find(item => item.id === activeSessionId.value)
+      if (!entry) return
+      const stored = serializeMessages(options)
+      await store.saveConversation(entry.storageKey, stored)
+      await store.renameSession(entry.id, deriveTopic(messages.value), stored.length)
+      sessions.value = await store.listHistory()
+      syncActiveBucket()
+    })
+    saveChain = run
+    return run
+  }
+
+  function scheduleCheckpoint(immediate = false) {
+    if (!busy.value || !activeAssistant) return
+    if (immediate) {
+      clearCheckpointTimer()
+      void saveActive({ includePending: true })
+      return
+    }
+    if (checkpointTimer !== null) return
+    checkpointTimer = setTimeout(() => {
+      checkpointTimer = null
+      if (busy.value && activeAssistant) void saveActive({ includePending: true })
+    }, 1500)
   }
 
   function deriveTopic(list: AgentMessage[]): string {
@@ -654,6 +705,7 @@ export function useStudioAgent() {
   function openThinkingBlock(): AgentWorkBlock | null {
     const target = activeAssistant
     if (!target) return null
+    closeContentBlock()
     const blocks = workBlocksOf(target)
     const last = blocks[blocks.length - 1]
     if (last?.type === 'thinking' && !last.endedAt) return last
@@ -673,6 +725,47 @@ export function useStudioAgent() {
     if (last?.type === 'thinking' && !last.endedAt) last.endedAt = Date.now()
   }
 
+  function closeContentBlock() {
+    const blocks = activeAssistant?.workBlocks
+    const last = blocks?.[blocks.length - 1]
+    if (last?.type === 'content' && !last.endedAt) last.endedAt = Date.now()
+  }
+
+  function appendContentToken(token: string) {
+    closeThinkingBlock()
+    const target = activeAssistant
+    if (!target || !token) return
+    const blocks = workBlocksOf(target)
+    const last = blocks[blocks.length - 1]
+    if (last?.type === 'content' && !last.endedAt) {
+      last.text = (last.text ?? '') + token
+      return
+    }
+    blocks.push({
+      id: `content-${++toolCounter}`,
+      type: 'content',
+      text: token,
+      startedAt: Date.now(),
+    })
+  }
+
+  function appendTrailingResultContent(target: AgentMessage, finalContent: string) {
+    const trimmed = finalContent.trim()
+    const blocks = target.workBlocks
+    if (!trimmed || !blocks?.some(block => block.type === 'content' && block.text?.trim())) return
+    const last = [...blocks].reverse().find(block => block.type === 'content' && block.text?.trim())
+    const lastIsContent = blocks[blocks.length - 1]?.type === 'content'
+    if (lastIsContent && last?.text?.includes(trimmed)) return
+    const now = Date.now()
+    blocks.push({
+      id: `content-${++toolCounter}`,
+      type: 'content',
+      text: trimmed,
+      startedAt: now,
+      endedAt: now,
+    })
+  }
+
   function onToolStatus(status: PiToolStatus) {
     const target = activeAssistant
     if (!target) return
@@ -688,7 +781,10 @@ export function useStudioAgent() {
     if (existing) Object.assign(existing, mapped)
     else list.push(mapped)
 
-    if (status.status === 'running') closeThinkingBlock()
+    if (status.status === 'running') {
+      closeThinkingBlock()
+      closeContentBlock()
+    }
     const blocks = workBlocksOf(target)
     const existingBlock = blocks.find(block => block.type === 'tool' && block.toolId === id)
     const now = Date.now()
@@ -698,6 +794,8 @@ export function useStudioAgent() {
       existingBlock.detail = mapped.detail
       if (status.status !== 'running') existingBlock.endedAt = now
     } else {
+      closeThinkingBlock()
+      closeContentBlock()
       blocks.push({
         id: `work-${id}`,
         type: 'tool',
@@ -709,6 +807,7 @@ export function useStudioAgent() {
         ...(status.status !== 'running' ? { endedAt: now } : {}),
       })
     }
+    if (status.status !== 'running') scheduleCheckpoint(true)
   }
 
   function askQuestion(question: StudioAgentQuestion): Promise<string> {
@@ -746,15 +845,25 @@ export function useStudioAgent() {
     proposalLog.value = [...proposalLog.value, toLogEntry(entry)]
     if (auto) {
       const currentProject = project.value
-      if (!currentProject) return Promise.resolve(markProposalFailed(entry, 'No active project is loaded.'))
+      if (!currentProject) {
+        const result = markProposalFailed(entry, 'No active project is loaded.')
+        scheduleCheckpoint(true)
+        return Promise.resolve(result)
+      }
       return applyStudioProposal(currentProject, proposal)
         .then(() => {
           entry.status = 'accepted'
           syncProposalLog(entry)
+          scheduleCheckpoint(true)
           return { accepted: true }
         })
-        .catch((error: any) => markProposalFailed(entry, error?.message || 'Failed to apply change'))
+        .catch((error: any) => {
+          const result = markProposalFailed(entry, error?.message || 'Failed to apply change')
+          scheduleCheckpoint(true)
+          return result
+        })
     }
+    scheduleCheckpoint(true)
     return new Promise<StudioProposalDecision>(resolve => { proposalResolvers.set(id, resolve) })
   }
 
@@ -776,6 +885,7 @@ export function useStudioAgent() {
     if (!accepted) {
       entry.status = 'declined'
       syncProposalLog(entry)
+      void saveActive({ includePending: busy.value })
       resolver?.({ accepted: false, declined: true })
       return
     }
@@ -783,17 +893,22 @@ export function useStudioAgent() {
     applyingProposals.add(id)
     try {
       if (!currentProject) {
-        resolver?.(markProposalFailed(entry, 'No active project is loaded.'))
+        const result = markProposalFailed(entry, 'No active project is loaded.')
+        void saveActive({ includePending: busy.value })
+        resolver?.(result)
         return
       }
       await applyStudioProposal(currentProject, entry.proposal)
       entry.status = 'accepted'
       delete entry.error
       syncProposalLog(entry)
+      void saveActive({ includePending: busy.value })
       resolver?.({ accepted: true })
       toast.success('Change applied')
     } catch (error: any) {
-      resolver?.(markProposalFailed(entry, error?.message || 'Failed to apply change'))
+      const result = markProposalFailed(entry, error?.message || 'Failed to apply change')
+      void saveActive({ includePending: busy.value })
+      resolver?.(result)
     } finally {
       applyingProposals.delete(id)
     }
@@ -809,6 +924,7 @@ export function useStudioAgent() {
       role: message.role,
       content: message.content,
       reasoning: message.reasoning,
+      workBlocks: message.workBlocks?.map(toStoredWorkBlock),
       timestamp: message.timestamp,
     })))
 
@@ -851,20 +967,26 @@ export function useStudioAgent() {
           signal: controller.signal,
           onToken: token => {
             streaming.value += token
-            closeThinkingBlock()
+            appendContentToken(token)
+            scheduleCheckpoint()
           },
           onReasoningToken: token => {
             reasoning.value += token
             const block = openThinkingBlock()
             if (block) block.text = (block.text ?? '') + token
+            scheduleCheckpoint()
           },
           onToolStatus,
-          onTodoList: items => { assistant.todoItems = items },
+          onTodoList: items => {
+            assistant.todoItems = items
+            scheduleCheckpoint(true)
+          },
           onQuestion: askQuestion,
           onProposal: proposeChange,
         })
         if (result.todoItems?.length) assistant.todoItems = result.todoItems
         assistant.content = result.content.trim() || streaming.value.trim() || '(no response)'
+        appendTrailingResultContent(assistant, result.content)
         resultReasoning = result.messages
           .filter(message => message.role === 'assistant')
           .map(message => message.reasoning_content ?? '')
@@ -880,17 +1002,20 @@ export function useStudioAgent() {
           signal: controller.signal,
           onToken: token => {
             streaming.value += token
-            closeThinkingBlock()
+            appendContentToken(token)
+            scheduleCheckpoint()
           },
           onReasoningToken: token => {
             reasoning.value += token
             const block = openThinkingBlock()
             if (block) block.text = (block.text ?? '') + token
+            scheduleCheckpoint()
           },
           onToolStatus,
           onQuestion: askQuestion,
         })
         assistant.content = result.content.trim() || streaming.value.trim() || tr('Your story is ready.')
+        appendTrailingResultContent(assistant, result.content)
         createdProject = result.project
       }
     } catch (error: any) {
@@ -906,6 +1031,7 @@ export function useStudioAgent() {
           : (currentProject ? 'The agent could not finish this turn.' : 'The agent could not finish creating this story.'))
     } finally {
       closeThinkingBlock()
+      closeContentBlock()
       const finalReasoning = (reasoning.value.trim() || resultReasoning).trim()
       if (finalReasoning && assistant.workBlocks?.length) {
         const emptyThinking = [...assistant.workBlocks].reverse().find(block => block.type === 'thinking' && !block.text?.trim())
