@@ -9,6 +9,8 @@ import StudioViewHeader from './StudioViewHeader.vue'
 import AgentThread from './agent/AgentThread.vue'
 import AgentComposer from './agent/AgentComposer.vue'
 import AgentProjectPicker from './agent/AgentProjectPicker.vue'
+import { findDockedTodoMessage } from './agent/toolRows'
+import TodoListStatus from '@/components/ui/TodoListStatus.vue'
 
 const emit = defineEmits<{
   created: [projectId: string]
@@ -55,6 +57,17 @@ const headerTitle = computed(() => {
 })
 
 const headerMeta = computed(() => (agent.busy.value ? tr('Working') : ''))
+
+const dockedTodoMessage = computed(() => findDockedTodoMessage(agent.messages.value))
+
+const activeTodo = computed(() => {
+  const message = dockedTodoMessage.value
+  if (!message?.todoItems?.length) return null
+  return {
+    items: message.todoItems,
+    live: Boolean(message.pending && agent.busy.value),
+  }
+})
 
 const creationSuggestions = [
   { icon: Map, title: 'Write a mystery', detail: 'Start from the central puzzle and the reveal' },
@@ -144,6 +157,7 @@ function selectProjectContext(projectId: string | null) {
         :pending-question="agent.pendingQuestion.value"
         :busy="agent.busy.value"
         :started-at="agent.startedAt.value"
+        :docked-todo-message-id="dockedTodoMessage?.id ?? null"
         @answer="agent.answerQuestion"
         @skip-question="agent.skipQuestion"
         @accept-proposal="agent.decideProposal($event, true)"
@@ -151,6 +165,13 @@ function selectProjectContext(projectId: string | null) {
       />
       <div class="shrink-0 px-3 pb-3 pt-1 sm:px-5 sm:pb-4">
         <div class="mx-auto w-full max-w-[760px]">
+          <TodoListStatus
+            v-if="activeTodo"
+            :key="agent.activeSessionId.value ?? 'draft'"
+            :items="activeTodo.items"
+            :live="activeTodo.live"
+            class="mb-2"
+          />
           <AgentComposer
             v-model:draft="draft"
             v-model="model"

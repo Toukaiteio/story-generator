@@ -537,6 +537,8 @@ export default {
   'Model limits must be positive numbers': '模型上限必须是正数',
   'Model settings synced from upstream': '已从上游同步模型设置',
   'Reviewed {reads} items, ran {edits} actions': '查阅 {reads} 项，执行 {edits} 项',
+  'Reviewed {reads} items': '查阅 {reads} 项',
+  'Ran {edits} actions': '执行 {edits} 项',
   'Read': '已读',
   'Proposed': '提案',
   'Wrote': '生成',

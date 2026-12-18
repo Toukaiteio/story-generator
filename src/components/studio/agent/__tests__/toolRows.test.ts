@@ -17,7 +17,7 @@ vi.mock('@/i18n', () => ({
   formatChapterLabel: (index: number) => `Ch ${index + 1}`,
 }))
 
-import { proposalSummary, resolveWorkTimeline, segmentTimeline } from '../toolRows'
+import { findDockedTodoMessage, isTodoListComplete, proposalSummary, resolveWorkTimeline, segmentTimeline } from '../toolRows'
 
 function makeProposal(overrides: Partial<AgentProposalEntry> & { id: string }): AgentProposalEntry {
   return {
@@ -173,5 +173,32 @@ describe('resolveWorkTimeline', () => {
     expect(resolveWorkTimeline(blocks, undefined, [], { live: true }).rows.map(row => row.type)).toEqual(['tool'])
     expect(resolveWorkTimeline(blocks, undefined, [], { live: false }).rows.map(row => row.type)).toEqual(['thinking', 'tool'])
     expect(resolveWorkTimeline(blocks).rows.map(row => row.type)).toEqual(['thinking', 'tool'])
+  })
+
+  it('docks only the latest unfinished todo list and releases completed ones into the thread', () => {
+    expect(isTodoListComplete([])).toBe(false)
+    expect(isTodoListComplete([{ id: '1', title: 'Draft', status: 'done' }])).toBe(true)
+    expect(isTodoListComplete([
+      { id: '1', title: 'Draft', status: 'done' },
+      { id: '2', title: 'Revise', status: 'in_progress' },
+    ])).toBe(false)
+
+    const unfinished = {
+      id: 'm1',
+      role: 'assistant' as const,
+      todoItems: [{ id: '1', title: 'Draft', status: 'in_progress' as const }],
+    }
+    const completed = {
+      id: 'm2',
+      role: 'assistant' as const,
+      todoItems: [{ id: '1', title: 'Draft', status: 'done' as const }],
+    }
+    const followUp = {
+      id: 'm3',
+      role: 'assistant' as const,
+    }
+
+    expect(findDockedTodoMessage([unfinished, followUp])?.id).toBe('m1')
+    expect(findDockedTodoMessage([unfinished, completed, followUp])).toBeNull()
   })
 })

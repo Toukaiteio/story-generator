@@ -17,6 +17,7 @@ const props = defineProps<{
   pendingQuestion: PendingQuestion | null
   busy?: boolean
   startedAt?: number | null
+  dockedTodoMessageId?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -118,12 +119,16 @@ function viewOf(message: AgentMessage): MessageTimelineView {
   }
 }
 
+function showInlineTodo(message: AgentMessage) {
+  return Boolean(message.todoItems?.length && message.id !== props.dockedTodoMessageId)
+}
+
 function hasAssistantBody(message: AgentMessage) {
   return Boolean(
     contentOf(message).trim()
     || hasToolWork(message)
     || viewOf(message).hasContentSegments
-    || message.todoItems?.length
+    || showInlineTodo(message)
     || message.reasoning?.trim()
     || message.proposals?.length,
   )
@@ -192,19 +197,14 @@ onMounted(scrollToBottom)
                 :rows="seg.rows"
                 :started-at="seg.startedAt"
                 :ended-at="seg.endedAt"
+                :live="Boolean(message.pending && props.busy)"
+                segment
                 class="my-1"
                 @accept-proposal="emit('acceptProposal', $event)"
                 @decline-proposal="emit('declineProposal', $event)"
               />
               <AgentMarkdown v-else :text="seg.text" class="my-1" />
             </template>
-
-            <TodoListStatus
-              v-if="message.todoItems?.length"
-              :items="message.todoItems"
-              :live="Boolean(message.pending && props.busy)"
-              class="my-1.5"
-            />
           </template>
 
           <template v-else>
@@ -219,15 +219,15 @@ onMounted(scrollToBottom)
               @decline-proposal="emit('declineProposal', $event)"
             />
 
-            <TodoListStatus
-              v-if="message.todoItems?.length"
-              :items="message.todoItems"
-              :live="Boolean(message.pending && props.busy)"
-              class="my-1.5"
-            />
-
             <AgentMarkdown v-if="contentOf(message).trim()" :text="contentOf(message)" />
           </template>
+
+          <TodoListStatus
+            v-if="showInlineTodo(message)"
+            :items="message.todoItems!"
+            :live="false"
+            class="my-1.5"
+          />
 
           <details v-if="message.reasoning && !hasToolWork(message) && !viewOf(message).segments.some(seg => seg.type === 'work')" class="mt-1.5 rounded-ios border border-[var(--app-border-faint)] bg-surface-2/45 px-2.5 py-1.5">
             <summary class="flex cursor-pointer list-none items-center gap-1.5 text-meta text-text-muted hover:text-text-secondary [&::-webkit-details-marker]:hidden">

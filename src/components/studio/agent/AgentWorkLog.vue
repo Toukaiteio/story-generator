@@ -29,6 +29,8 @@ const props = defineProps<{
   startedAt?: number
   endedAt?: number
   live?: boolean
+  /** True when rendering one intermediate work segment inside an interleaved turn. */
+  segment?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -66,9 +68,15 @@ const pendingCount = computed(() => rows.value.filter(row =>
   row.type === 'proposal' && row.proposal?.status === 'pending',
 ).length)
 
-const summary = computed(() => tr('Reviewed {reads} items, ran {edits} actions')
-  .replace('{reads}', String(readCount.value))
-  .replace('{edits}', String(actionCount.value)))
+const summary = computed(() => {
+  if (readCount.value && actionCount.value) {
+    return tr('Reviewed {reads} items, ran {edits} actions')
+      .replace('{reads}', String(readCount.value))
+      .replace('{edits}', String(actionCount.value))
+  }
+  if (readCount.value) return tr('Reviewed {reads} items').replace('{reads}', String(readCount.value))
+  return tr('Ran {edits} actions').replace('{edits}', String(actionCount.value))
+})
 
 function formatDuration(ms: number) {
   const total = Math.max(0, Math.round(ms / 1000))
@@ -91,6 +99,13 @@ const duration = computed(() => {
   return formatDuration(Math.max(...ends) - Math.min(...starts))
 })
 
+const durationLabel = computed(() => {
+  if (!duration.value || props.live) return ''
+  return props.segment
+    ? duration.value
+    : tr('Worked {duration}').replace('{duration}', duration.value)
+})
+
 function thinkingLabel(block: AgentWorkBlock) {
   if (!block.endedAt) return tr('Thinking')
   const ms = block.startedAt ? block.endedAt - block.startedAt : 0
@@ -103,13 +118,13 @@ function thinkingLabel(block: AgentWorkBlock) {
     <button
       v-if="toolRows.length"
       type="button"
-      class="flex w-full min-w-0 items-center gap-1 py-0.5 text-meta font-medium text-text-muted hover:text-text-secondary"
+      class="inline-flex max-w-full items-center gap-1 py-0.5 text-meta font-medium text-text-muted hover:text-text-secondary"
       @click="open = !open"
     >
       <ChevronDown v-if="open" :size="12" class="shrink-0" />
       <ChevronRight v-else :size="12" class="shrink-0" />
-      <span v-if="duration" class="shrink-0">{{ tr('Worked {duration}').replace('{duration}', duration) }}</span>
-      <span v-if="duration" class="shrink-0 text-text-muted/60">·</span>
+      <span v-if="durationLabel" class="shrink-0">{{ durationLabel }}</span>
+      <span v-if="durationLabel" class="shrink-0 text-text-muted/60">·</span>
       <span class="truncate">{{ summary }}</span>
       <span v-if="!open && pendingCount" class="shrink-0 text-accent">· {{ tr('{count} pending').replace('{count}', String(pendingCount)) }}</span>
       <span v-if="failureCount" class="shrink-0 text-danger">· {{ tr('{count} failed').replace('{count}', String(failureCount)) }}</span>

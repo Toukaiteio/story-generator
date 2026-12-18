@@ -1,5 +1,6 @@
 import type { ToolCallStatusItem } from '@/components/ui/ToolCallStatus.vue'
 import type { AgentProposalEntry, AgentWorkBlock } from '@/composables/useStudioAgent'
+import type { AgentTodoItem } from '@/app'
 import { parseToolFeedback } from '@/app'
 import { formatChapterLabel } from '@/i18n'
 
@@ -245,8 +246,9 @@ export function segmentTimeline(rows: TimelineRow[]): TimelineSegment[] {
 
   const flushWork = () => {
     if (!workRows.length) return
+    const anchor = workRows.find(row => row.type !== 'thinking') ?? workRows[0]
     segments.push({
-      id: `work-${workRows[0].id}`,
+      id: `work-${anchor.id}`,
       type: 'work',
       rows: workRows,
       ...(workStarts.length ? { startedAt: Math.min(...workStarts) } : {}),
@@ -273,4 +275,21 @@ export function segmentTimeline(rows: TimelineRow[]): TimelineSegment[] {
   }
   flushWork()
   return segments
+}
+
+export function isTodoListComplete(items?: AgentTodoItem[]): boolean {
+  return Boolean(items?.length && items.every(item => item.status === 'done'))
+}
+
+/** Returns the latest assistant message whose todo list is still unfinished, to dock above the composer. */
+export function findDockedTodoMessage<T extends { role: 'user' | 'assistant'; todoItems?: AgentTodoItem[] }>(
+  messages: T[],
+): T | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message.role === 'assistant' && message.todoItems?.length) {
+      return isTodoListComplete(message.todoItems) ? null : message
+    }
+  }
+  return null
 }
