@@ -368,7 +368,7 @@ const headerActions = computed<DropdownItem[]>(() => [
 
     <aside
       v-if="selected || characterDrawerId"
-      class="fixed inset-0 z-[75] w-full max-w-full shrink-0 overflow-hidden bg-surface-1 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:w-[380px] md:rounded-ios-lg md:bg-surface-2/60 md:py-0"
+      class="fixed inset-0 z-[75] w-full max-w-full shrink-0 overflow-hidden bg-surface-1 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:w-[340px] md:rounded-none md:border-l md:border-[var(--app-border-hairline)] md:bg-surface-2/35 md:py-0 lg:w-[360px]"
     >
       <ElementDetail
         v-if="selected && !characterDrawerId"

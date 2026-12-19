@@ -264,29 +264,33 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
     />
 
     <div class="flex min-h-0 flex-1 md:gap-2 md:px-2 md:pb-2">
-      <WorkspaceSidebar
-        v-if="!isFocusActive"
-        class="hidden md:flex"
-        :collapsed="!ui.studioSidebarOpen"
-        :busy="agent.busy.value"
-        :plan-busy="planBusy"
-        :has-project="hasProject"
-        :active-view="effectiveView"
-        :projects="projectStore.sortedProjects"
-        :active-project-id="projectStore.activeProject?.id ?? null"
-        :sessions-by-project="agent.sessionsByProject.value"
-        :creation-sessions="agent.creationSessions.value"
-        :active-session-id="agent.activeSessionId.value"
-        :chapters="chapters"
-        :active-chapter-id="activeChapterId"
-        @open-view="openView"
-        @open-chapter="openChapter"
-        @plan-chapter="planExisting"
-        @select-session="selectSession"
-        @create-session="createSession"
-        @remove-session="removeSession"
-        @open-batch="batchOpen = true"
-      />
+      <Transition name="studio-sidebar">
+        <div
+          v-if="!isFocusActive && ui.studioSidebarOpen"
+          class="hidden shrink-0 overflow-hidden md:flex"
+        >
+          <WorkspaceSidebar
+            :busy="agent.busy.value"
+            :plan-busy="planBusy"
+            :has-project="hasProject"
+            :active-view="effectiveView"
+            :projects="projectStore.sortedProjects"
+            :active-project-id="projectStore.activeProject?.id ?? null"
+            :sessions-by-project="agent.sessionsByProject.value"
+            :creation-sessions="agent.creationSessions.value"
+            :active-session-id="agent.activeSessionId.value"
+            :chapters="chapters"
+            :active-chapter-id="activeChapterId"
+            @open-view="openView"
+            @open-chapter="openChapter"
+            @plan-chapter="planExisting"
+            @select-session="selectSession"
+            @create-session="createSession"
+            @remove-session="removeSession"
+            @open-batch="batchOpen = true"
+          />
+        </div>
+      </Transition>
 
       <Teleport to="body">
         <Transition name="backdrop">
@@ -298,7 +302,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             <div class="flex h-full w-[min(280px,82vw)] rounded-r-2xl border-r border-[var(--app-border-panel)] bg-surface-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-ios-lg">
               <WorkspaceSidebar
                 class="w-full"
-                :collapsed="false"
                 :busy="agent.busy.value"
                 :plan-busy="planBusy"
                 :has-project="hasProject"
@@ -402,3 +405,31 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
     </Transition>
   </div>
 </template>
+
+<style scoped>
+.studio-sidebar-enter-active,
+.studio-sidebar-leave-active {
+  transition:
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width, opacity, transform;
+}
+
+.studio-sidebar-enter-from,
+.studio-sidebar-leave-to {
+  width: 0;
+  margin-right: -0.5rem;
+  opacity: 0;
+  transform: translateX(-10px);
+}
+
+.studio-sidebar-enter-to,
+.studio-sidebar-leave-from {
+  width: 228px;
+  margin-right: 0;
+  opacity: 1;
+  transform: translateX(0);
+}
+</style>

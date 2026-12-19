@@ -191,7 +191,7 @@ function moveStateTo(state: ElementState, index: number) {
 
 <template>
   <div class="flex h-full min-h-0 flex-col">
-    <header class="flex items-center justify-between gap-2 px-4 pb-2 pt-3">
+    <header class="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--app-border-hairline)] bg-surface-1/80 px-4 py-3">
       <div class="min-w-0">
         <p class="truncate text-body font-semibold text-text-primary">{{ element.name }}</p>
         <p class="text-meta text-text-muted">{{ tr(element.kind) }} · {{ formatChapterLabel(props.chapterIndex) }}</p>
@@ -214,8 +214,8 @@ function moveStateTo(state: ElementState, index: number) {
       </div>
     </header>
 
-    <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-6 pt-5">
-      <div class="rounded-ios bg-surface-1 p-4 shadow-ios-pill">
+    <div class="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-5 pt-3.5">
+      <div class="rounded-ios border border-[var(--app-border-hairline)] bg-surface-1 p-3.5">
         <p class="mb-2 text-meta font-medium text-text-muted">{{ tr('Aliases') }}</p>
         <AliasInput
           :model-value="aliases"
@@ -225,7 +225,7 @@ function moveStateTo(state: ElementState, index: number) {
         <p v-if="!aliases.length" class="mt-1.5 text-meta text-text-muted">{{ tr('No aliases yet') }}</p>
       </div>
 
-      <div class="rounded-ios bg-surface-1 p-4 shadow-ios-pill">
+      <div class="rounded-ios border border-[var(--app-border-hairline)] bg-surface-1 p-3.5">
         <p class="text-meta font-medium text-text-muted">{{ tr('Current state') }}</p>
         <p class="mt-1 text-caption leading-relaxed text-text-primary">
           {{ currentState?.summary || tr('No state recorded at this chapter yet') }}
@@ -239,7 +239,7 @@ function moveStateTo(state: ElementState, index: number) {
         </div>
       </div>
 
-      <div v-if="props.element.kind === 'character'" class="rounded-ios bg-surface-1 p-4 shadow-ios-pill">
+      <div v-if="props.element.kind === 'character'" class="rounded-ios border border-[var(--app-border-hairline)] bg-surface-1 p-3.5">
         <p class="mb-2 text-meta font-medium text-text-muted">{{ tr('Character profile') }}</p>
         <div class="flex flex-wrap items-center gap-1.5">
           <button
@@ -256,7 +256,7 @@ function moveStateTo(state: ElementState, index: number) {
         </div>
       </div>
 
-      <div class="rounded-ios bg-surface-1 p-4 shadow-ios-pill">
+      <div class="rounded-ios border border-[var(--app-border-hairline)] bg-surface-1 p-3.5">
         <p class="mb-2 text-meta font-medium text-text-muted">{{ tr('Status') }}</p>
         <div class="flex flex-wrap gap-1.5">
           <button
@@ -289,8 +289,8 @@ function moveStateTo(state: ElementState, index: number) {
           <li
             v-for="state in sortedStates"
             :key="state.id"
-            class="rounded-ios bg-surface-1 p-3 shadow-ios-pill transition-colors"
-            :class="state.chapterIndex === currentState?.chapterIndex ? 'ring-2 ring-inset ring-accent/30' : ''"
+            class="rounded-ios border border-[var(--app-border-hairline)] bg-surface-1 p-3 transition-colors"
+            :class="state.chapterIndex === currentState?.chapterIndex ? 'border-accent/40 ring-1 ring-inset ring-accent/25' : ''"
           >
             <div class="flex flex-wrap items-center gap-1.5">
               <button
@@ -338,7 +338,7 @@ function moveStateTo(state: ElementState, index: number) {
       />
     </div>
 
-    <footer v-if="chapters.length" class="flex shrink-0 items-center gap-2 px-4 pb-3">
+    <footer v-if="chapters.length" class="flex shrink-0 items-center gap-2 border-t border-[var(--app-border-hairline)] bg-surface-1/80 px-4 py-3">
       <select
         v-model="syncChapterId"
         class="h-9 min-w-0 flex-1 rounded-full bg-surface-2 px-3.5 text-meta text-text-primary outline-none"
