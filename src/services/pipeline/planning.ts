@@ -321,7 +321,7 @@ export async function generateCharacters(
 ) {
   const providerStore = prepareProviderRuntime()
   const characterAgent = getAgent('character')
-  const characterModel = providerStore.getAgentModelBinding('character') ?? providerStore.getDefaultModelRefForRole('character')
+  const characterModel = providerStore.getAvailableModelRefForRole('character')
   if (!characterModel) throw new Error('At least one usable model is required for the character agent.')
   characterAgent.setModel(characterModel, 4096, 0.7, getContextTokens(providerStore, characterModel))
 

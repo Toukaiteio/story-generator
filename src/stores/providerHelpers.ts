@@ -33,6 +33,8 @@ const roleDefaults: Record<AgentType, 'expert' | 'standard'> = {
   chapterPlanner: 'expert',
   chapterTitlePlanner: 'expert',
   writer: 'expert',
+  author: 'expert',
+  compiler: 'expert',
   editingAI: 'expert',
   proofreader: 'standard',
   polisher: 'standard',
@@ -130,6 +132,10 @@ export function loadProviders() {
   return normalizeLoadedProviders(sanitized)
 }
 
+function readBinding(value: ProviderModelRef | string | null | undefined): ProviderModelRef | null {
+  return typeof value === 'string' ? decodeProviderModelRef(value) : value ?? null
+}
+
 export function loadAgentBindings(): Record<AgentType, ProviderModelRef | null> {
   const raw = readJsonStorage<Record<string, ProviderModelRef | string | null>>(AGENT_MODEL_STORAGE_KEY, {
     outline: null,
@@ -149,29 +155,22 @@ export function loadAgentBindings(): Record<AgentType, ProviderModelRef | null> 
   })
 
   return {
-    outline: typeof raw.outline === 'string' ? decodeProviderModelRef(raw.outline) : raw.outline,
-    detailer: typeof raw.detailer === 'string' ? decodeProviderModelRef(raw.detailer) : raw.detailer,
-    character: typeof raw.character === 'string' ? decodeProviderModelRef(raw.character) : raw.character,
-    storyPlanner: typeof raw.storyPlanner === 'string'
-      ? decodeProviderModelRef(raw.storyPlanner)
-      : typeof raw['story-planner'] === 'string'
-        ? decodeProviderModelRef(raw['story-planner'])
-        : raw.storyPlanner ?? raw['story-planner'] ?? null,
-    chapterPlanner: typeof raw.chapterPlanner === 'string'
-      ? decodeProviderModelRef(raw.chapterPlanner)
-      : raw.chapterPlanner ?? null,
-    chapterTitlePlanner: typeof raw.chapterTitlePlanner === 'string'
-      ? decodeProviderModelRef(raw.chapterTitlePlanner)
-      : (raw.chapterTitlePlanner as any) ?? null,
-    writer: typeof raw.writer === 'string' ? decodeProviderModelRef(raw.writer) : raw.writer,
-    editingAI: typeof raw.editingAI === 'string' ? decodeProviderModelRef(raw.editingAI) : raw.editingAI ?? null,
-    proofreader: typeof raw.proofreader === 'string' ? decodeProviderModelRef(raw.proofreader) : raw.proofreader,
-    polisher: typeof raw.polisher === 'string' ? decodeProviderModelRef(raw.polisher) : raw.polisher,
-    relationshipTracker: typeof raw.relationshipTracker === 'string'
-      ? decodeProviderModelRef(raw.relationshipTracker)
-      : raw.relationshipTracker ?? null,
-    skillAgent: typeof raw.skillAgent === 'string' ? decodeProviderModelRef(raw.skillAgent) : raw.skillAgent ?? null,
-    studioAgent: typeof raw.studioAgent === 'string' ? decodeProviderModelRef(raw.studioAgent) : raw.studioAgent ?? null,
+    outline: readBinding(raw.outline),
+    detailer: readBinding(raw.detailer),
+    character: readBinding(raw.character),
+    storyPlanner: readBinding(raw.storyPlanner) ?? readBinding(raw['story-planner']),
+    chapterPlanner: readBinding(raw.chapterPlanner),
+    chapterTitlePlanner: readBinding(raw.chapterTitlePlanner),
+    writer: readBinding(raw.writer),
+    // The two stage roles split out of `writer`; its binding is the right default for both.
+    author: readBinding(raw.author) ?? readBinding(raw.writer),
+    compiler: readBinding(raw.compiler) ?? readBinding(raw.writer),
+    editingAI: readBinding(raw.editingAI),
+    proofreader: readBinding(raw.proofreader),
+    polisher: readBinding(raw.polisher),
+    relationshipTracker: readBinding(raw.relationshipTracker),
+    skillAgent: readBinding(raw.skillAgent),
+    studioAgent: readBinding(raw.studioAgent),
   }
 }
 
@@ -227,6 +226,13 @@ export function normalizeChapterMinWords(value: unknown) {
   return Math.max(300, Math.min(Math.trunc(words), 20000))
 }
 
+/** `source`: author the chapter source, then compile it. `direct`: one pass from the chapter plan. */
+export type ChapterPipeline = 'source' | 'direct'
+
+export function normalizeChapterPipeline(value: unknown): ChapterPipeline {
+  return value === 'source' ? 'source' : 'direct'
+}
+
 export function loadToolWorkflowSettings() {
   const raw = readJsonStorage<{
     maxToolCallRounds?: number | string
@@ -234,6 +240,7 @@ export function loadToolWorkflowSettings() {
     inlineMaxOutputTokens?: number | string
     inlineContextTokens?: number | string
     chapterMinWords?: number | string
+    chapterPipeline?: string
   }>(TOOL_WORKFLOW_SETTINGS_STORAGE_KEY, {})
   return {
     maxToolCallRounds: normalizeMaxToolCallRounds(raw.maxToolCallRounds),
@@ -241,6 +248,7 @@ export function loadToolWorkflowSettings() {
     inlineMaxOutputTokens: normalizeInlineMaxOutputTokens(raw.inlineMaxOutputTokens),
     inlineContextTokens: normalizeInlineContextTokens(raw.inlineContextTokens),
     chapterMinWords: normalizeChapterMinWords(raw.chapterMinWords),
+    chapterPipeline: normalizeChapterPipeline(raw.chapterPipeline),
   }
 }
 

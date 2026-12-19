@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ArrowLeft, Download, Ellipsis, Pencil, Plus, Trash2, Upload } from 'lucide-vue-next'
+import { AlertCircle, ArrowLeft, Download, Ellipsis, Layers, ListTree, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
 import BaseDrawer from '@/components/ui/BaseDrawer.vue'
 import BaseDropdown from '@/components/ui/BaseDropdown.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import SearchField from '@/components/ui/SearchField.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import StyleSamplesDialog from './StyleSamplesDialog.vue'
 import {
+  STYLE_REFERENCE_MAX_CHARS,
   useStoryProject,
   useWritingStyleLibrary,
   countStyleLibrary,
   buildWritingStyleSnapshot,
 } from '@/app'
+import { useStyleDecompile } from '@/composables/useStyleDecompile'
 import { useToast } from '@/composables/useToast'
 import { translatePhrase } from '@/i18n'
 import type { DropdownItem } from '@/components/ui/dropdown'
@@ -25,6 +28,7 @@ const tr = translatePhrase
 const styles = useWritingStyleLibrary()
 const projectStore = useStoryProject()
 const toast = useToast()
+const decompile = useStyleDecompile()
 
 const open = computed({
   get: () => props.modelValue,
@@ -35,18 +39,23 @@ const search = ref('')
 const editorOpen = ref(false)
 const editingId = ref<string | null>(null)
 const pendingDeleteId = ref<string | null>(null)
+const viewingStyleId = ref<string | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const form = reactive({
   name: '',
   description: '',
   content: '',
+  reference: '',
   skill: undefined as WritingStyleSkill | undefined,
 })
 const isBuiltIn = ref(false)
 
 watch(open, value => {
-  if (!value) editorOpen.value = false
+  if (!value) {
+    editorOpen.value = false
+    viewingStyleId.value = null
+  }
 })
 
 const counts = computed(() => countStyleLibrary(styles.styles))
@@ -61,50 +70,54 @@ const filtered = computed(() => {
 
 const activeProject = computed(() => projectStore.activeProject)
 const activeStyleId = computed(() => activeProject.value?.styleId || 'default')
+const editingStyle = computed(() => (editingId.value ? styles.getStyleById(editingId.value) : undefined))
+const viewingStyle = computed(() => (viewingStyleId.value ? styles.getStyleById(viewingStyleId.value) : undefined))
 
-function openCreate() {
-  editingId.value = null
-  isBuiltIn.value = false
-  form.name = ''
-  form.description = ''
-  form.content = ''
-  form.skill = undefined
-  editorOpen.value = true
-}
-
-function openEdit(style: WritingStyle) {
-  editingId.value = style.id
-  isBuiltIn.value = style.isBuiltIn
-  form.name = style.name
-  form.description = style.description
-  form.content = style.content
-  form.skill = style.skill
+function loadForm(style: WritingStyle | null) {
+  editingId.value = style?.id ?? null
+  isBuiltIn.value = Boolean(style?.isBuiltIn)
+  form.name = style?.name ?? ''
+  form.description = style?.description ?? ''
+  form.content = style?.content ?? ''
+  form.reference = style?.reference ?? ''
+  form.skill = style?.skill
   editorOpen.value = true
 }
 
 function saveStyle() {
-  if (!form.name.trim()) {
+  const name = form.name.trim()
+  if (!name) {
     toast.warning('Style name is required')
     return
   }
-  if (editingId.value) {
-    styles.updateStyle(editingId.value, {
-      name: form.name.trim(),
+  const reference = form.reference.trim().slice(0, STYLE_REFERENCE_MAX_CHARS)
+  const existing = editingId.value ? styles.getStyleById(editingId.value) : undefined
+
+  let style: WritingStyle | undefined
+  if (existing) {
+    styles.updateStyle(existing.id, {
+      name,
       description: form.description.trim(),
       content: form.content,
+      reference: reference || undefined,
+      // A changed reference invalidates the pairs decompiled from the old one.
+      ...(reference !== (existing.reference ?? '') ? { samples: undefined } : {}),
     })
+    style = styles.getStyleById(existing.id)
     toast.success('Style updated')
   } else {
-    styles.createStyle({
-      name: form.name.trim(),
+    style = styles.createStyle({
+      name,
       description: form.description.trim(),
       content: form.content,
+      reference,
       source: 'manual',
       tags: [],
     })
     toast.success('Style created')
   }
   editorOpen.value = false
+  if (style?.reference?.trim() && !style.samples?.length) void decompile.decompile(style.id)
 }
 
 async function useStyle(styleId: string) {
@@ -121,6 +134,20 @@ async function useStyle(styleId: string) {
     writingStyleSnapshot: buildWritingStyleSnapshot(style, content),
   })
   toast.success('Writing style applied')
+  if (style?.reference?.trim() && !style.samples?.length) void decompile.decompile(style.id)
+}
+
+function openSamples(styleId: string | null) {
+  if (styleId) viewingStyleId.value = styleId
+}
+
+function isPendingReference(style: WritingStyle): boolean {
+  return Boolean(style.reference?.trim()) && !style.samples?.length
+}
+
+function progressSuffix(styleId: string): string {
+  const progress = decompile.progressFor(styleId)
+  return progress ? ` ${progress.done}/${progress.total}` : ''
 }
 
 function confirmDelete() {
@@ -145,21 +172,49 @@ function exportStyle(style: WritingStyle) {
   URL.revokeObjectURL(url)
 }
 
+function readStyleJson(text: string): Record<string, any> | null {
+  try {
+    const data = JSON.parse(text)
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : null
+  } catch {
+    return null
+  }
+}
+
+/** A .json file is an exported style; any other text file is reference prose and becomes a style by itself. */
 async function importStyle(event: Event) {
   const target = event.target as HTMLInputElement
   const file = target.files?.[0]
   if (!file) return
   try {
-    const data = JSON.parse(await file.text())
-    if (!data?.name || !data?.content) throw new Error('Invalid style file')
-    styles.createStyle({
-      name: `${data.name}`,
-      description: data.description || '',
-      content: data.content,
-      source: 'manual',
-      tags: Array.isArray(data.tags) ? data.tags : [],
-    })
-    toast.success('Style imported')
+    const text = await file.text()
+    const data = readStyleJson(text)
+    let style: WritingStyle
+    if (data) {
+      if (!data.name || !data.content) throw new Error('Invalid style file')
+      style = styles.createStyle({
+        name: `${data.name}`,
+        description: data.description || '',
+        content: data.content,
+        source: 'manual',
+        tags: Array.isArray(data.tags) ? data.tags : [],
+        reference: typeof data.reference === 'string' ? data.reference : undefined,
+      })
+      toast.success('Style imported')
+    } else {
+      const reference = text.trim()
+      if (!reference) throw new Error(tr('The file is empty'))
+      style = styles.createStyle({
+        name: file.name.replace(/\.[^.]+$/, ''),
+        description: '',
+        content: '',
+        reference,
+        source: 'manual',
+        tags: [],
+      })
+      toast.success(tr('Reference imported as a style'))
+    }
+    if (style.reference && !style.samples?.length) void decompile.decompile(style.id)
   } catch (error: any) {
     toast.error(error?.message || 'Import failed')
   } finally {
@@ -170,12 +225,17 @@ async function importStyle(event: Event) {
 function styleSubtitle(style: WritingStyle): string {
   return style.description?.trim()
     || style.skill?.signature?.trim()
-    || `${style.content.length} ${tr('characters')}`
+    || (style.reference?.trim()
+      ? `${tr('Reference text')} · ${style.reference.length} ${tr('characters')}`
+      : `${style.content.length} ${tr('characters')}`)
 }
 
 function styleMenu(style: WritingStyle): DropdownItem[] {
   return [
-    { label: 'Edit', icon: Pencil, action: () => openEdit(style) },
+    ...(style.samples?.length
+      ? [{ label: 'View decompiled', icon: ListTree, action: () => openSamples(style.id) }]
+      : []),
+    { label: 'Edit', icon: Pencil, action: () => loadForm(style) },
     { label: 'Export', icon: Download, action: () => exportStyle(style) },
     { divider: true },
     { label: 'Delete', icon: Trash2, danger: true, action: () => { pendingDeleteId.value = style.id } },
@@ -191,11 +251,11 @@ function styleMenu(style: WritingStyle): DropdownItem[] {
         <button class="app-icon-button h-8 w-8 shrink-0" :aria-label="tr('Import')" :title="tr('Import')" @click="fileInput?.click()">
           <Upload :size="16" />
         </button>
-        <button class="app-key-action h-8 gap-1 px-3 text-meta" @click="openCreate">
+        <button class="app-key-action h-8 gap-1 px-3 text-meta" @click="loadForm(null)">
           <Plus :size="14" />
           <span>{{ tr('Create') }}</span>
         </button>
-        <input ref="fileInput" type="file" accept=".json" class="hidden" @change="importStyle">
+        <input ref="fileInput" type="file" accept=".json,.txt,.md,.markdown,text/plain" class="hidden" @change="importStyle">
       </div>
 
       <p class="shrink-0 px-4 pb-2 text-[11px] text-text-muted sm:px-5">
@@ -210,7 +270,7 @@ function styleMenu(style: WritingStyle): DropdownItem[] {
           >
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-1.5">
-                <p class="truncate text-caption font-medium text-text-primary">{{ tr('Default (No Reference)') }}</p>
+                <p class="truncate text-caption font-medium text-text-primary">{{ tr('Default') }}</p>
                 <span class="shrink-0 text-[11px] text-text-muted">{{ tr('Built-in') }}</span>
               </div>
             </div>
@@ -235,7 +295,7 @@ function styleMenu(style: WritingStyle): DropdownItem[] {
             <button
               type="button"
               class="min-w-0 flex-1 text-left"
-              @click="openEdit(style)"
+              @click="loadForm(style)"
             >
               <div class="flex items-center gap-1.5">
                 <p class="truncate text-caption font-medium text-text-primary">{{ style.name }}</p>
@@ -246,18 +306,40 @@ function styleMenu(style: WritingStyle): DropdownItem[] {
             </button>
 
             <div class="flex shrink-0 items-center gap-1">
-              <span
-                v-if="activeStyleId === style.id"
-                class="px-1.5 text-[11px] font-medium text-accent"
-              >{{ tr('In use') }}</span>
-              <button
-                v-else
-                type="button"
-                class="rounded-full bg-surface-2/80 px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary"
-                @click="useStyle(style.id)"
-              >{{ tr('Apply') }}</button>
+              <span v-if="decompile.isBusy(style.id)" class="flex items-center gap-1 px-1 text-[11px] font-medium text-accent">
+                <Loader2 :size="12" class="animate-spin" />
+                <span>{{ tr('Decompiling') }}{{ progressSuffix(style.id) }}</span>
+              </span>
+              <template v-else-if="isPendingReference(style)">
+                <span
+                  v-if="decompile.errorFor(style.id)"
+                  class="flex items-center gap-1 px-1 text-[11px] font-medium text-danger"
+                  :title="decompile.errorFor(style.id)"
+                >
+                  <AlertCircle :size="12" />
+                  <span>{{ tr('Decompile failed') }}</span>
+                </span>
+                <button
+                  type="button"
+                  class="app-key-action h-6 gap-1 px-2 text-[11px]"
+                  @click="decompile.decompile(style.id)"
+                >
+                  <RefreshCw v-if="decompile.errorFor(style.id)" :size="10" />
+                  <Layers v-else :size="10" />
+                  <span>{{ tr(decompile.errorFor(style.id) ? 'Retry' : 'Decompile') }}</span>
+                </button>
+              </template>
+              <template v-else>
+                <span v-if="activeStyleId === style.id" class="px-1.5 text-[11px] font-medium text-accent">{{ tr('In use') }}</span>
+                <button
+                  v-else
+                  type="button"
+                  class="rounded-full bg-surface-2/80 px-2.5 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary"
+                  @click="useStyle(style.id)"
+                >{{ tr('Apply') }}</button>
+              </template>
 
-              <BaseDropdown :items="styleMenu(style)" :width="148">
+              <BaseDropdown :items="styleMenu(style)" :width="160">
                 <template #trigger>
                   <button
                     type="button"
@@ -302,12 +384,50 @@ function styleMenu(style: WritingStyle): DropdownItem[] {
         >
           {{ form.skill.signature }}
         </p>
-        <textarea
-          v-if="!isBuiltIn"
-          v-model="form.content"
-          class="app-textarea min-h-[220px] flex-1 resize-none text-caption leading-relaxed"
-          :placeholder="tr('Style guide')"
-        />
+        <template v-if="!isBuiltIn">
+          <div class="flex min-h-[120px] flex-1 flex-col gap-1">
+            <textarea
+              v-model="form.reference"
+              class="app-textarea min-h-[120px] flex-1 resize-none text-caption leading-relaxed"
+              :placeholder="tr('Paste the prose this book should read like')"
+            />
+            <div v-if="editingId && form.reference.trim()" class="flex h-5 shrink-0 items-center gap-1.5 text-[11px]">
+              <template v-if="decompile.isBusy(editingId)">
+                <Loader2 :size="12" class="shrink-0 animate-spin text-accent" />
+                <span class="text-accent">{{ tr('Decompiling') }}{{ progressSuffix(editingId) }}</span>
+              </template>
+              <template v-else-if="decompile.errorFor(editingId)">
+                <AlertCircle :size="12" class="shrink-0 text-danger" />
+                <span class="min-w-0 flex-1 truncate text-danger">{{ decompile.errorFor(editingId) }}</span>
+                <button type="button" class="app-key-action h-5 gap-1 px-2 text-[11px]" @click="decompile.decompile(editingId)">
+                  <RefreshCw :size="10" />
+                  <span>{{ tr('Retry') }}</span>
+                </button>
+              </template>
+              <template v-else-if="editingStyle?.samples?.length">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 text-text-secondary transition-colors hover:text-text-primary"
+                  @click="openSamples(editingId)"
+                >
+                  <ListTree :size="12" />
+                  <span>{{ tr('View decompiled') }}</span>
+                </button>
+              </template>
+              <template v-else>
+                <button type="button" class="app-key-action h-5 gap-1 px-2 text-[11px]" @click="decompile.decompile(editingId)">
+                  <Layers :size="10" />
+                  <span>{{ tr('Decompile') }}</span>
+                </button>
+              </template>
+            </div>
+          </div>
+          <textarea
+            v-model="form.content"
+            class="app-textarea h-24 shrink-0 resize-none text-caption leading-relaxed"
+            :placeholder="tr('Style guide')"
+          />
+        </template>
       </div>
 
       <div class="mt-3 flex shrink-0 justify-end gap-1.5">
@@ -326,6 +446,11 @@ function styleMenu(style: WritingStyle): DropdownItem[] {
       variant="danger"
       @update:model-value="value => { if (!value) pendingDeleteId = null }"
       @confirm="confirmDelete"
+    />
+    <StyleSamplesDialog
+      :model-value="Boolean(viewingStyle)"
+      :samples="viewingStyle?.samples ?? []"
+      @update:model-value="value => { if (!value) viewingStyleId = null }"
     />
   </BaseDrawer>
 </template>

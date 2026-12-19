@@ -2,16 +2,14 @@
 import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Compass, ListChecks, Map, PenLine, Rocket, Wand2 } from 'lucide-vue-next'
-import { useModelCatalog, useStoryProject } from '@/app'
+import { decodeProviderModelRef, estimateContextTokens, getStudioTools, useModelCatalog, useStoryProject } from '@/app'
 import { useStudioAgent } from '@/composables/useStudioAgent'
-import { decodeProviderModelRef } from '@/services/provider/catalog'
-import { estimateTokens } from '@/services/context'
-import { getStudioTools } from '@/services/agent/studioAgentTools'
 import { translatePhrase } from '@/i18n'
 import StudioViewHeader from './StudioViewHeader.vue'
 import AgentThread from './agent/AgentThread.vue'
 import AgentComposer from './agent/AgentComposer.vue'
 import AgentProjectPicker from './agent/AgentProjectPicker.vue'
+import AgentQuestionCard from './agent/AgentQuestionCard.vue'
 import { findDockedTodoMessage } from './agent/toolRows'
 import TodoListStatus from '@/components/ui/TodoListStatus.vue'
 
@@ -89,20 +87,19 @@ const studioSuggestions = [
 
 const activeContextTokens = computed(() => {
   const ref = decodeProviderModelRef(model.value)
-    ?? catalog.getAgentModelBinding('studioAgent')
     ?? catalog.getDefaultModelRefForRole('studioAgent')
   const info = ref ? catalog.getModelByRef(ref) : null
   const tokens = Number(info?.model.contextTokens)
   return Number.isFinite(tokens) && tokens > 0 ? tokens : 128000
 })
 
-const instructionsTokens = estimateTokens(JSON.stringify(getStudioTools())) + 400
+const instructionsTokens = estimateContextTokens(JSON.stringify(getStudioTools())) + 400
 
 const conversationTokens = computed(() => {
-  let total = estimateTokens(draft.value)
+  let total = estimateContextTokens(draft.value)
   for (const message of agent.messages.value) {
-    total += estimateTokens(message.content || '')
-    if (message.reasoning) total += estimateTokens(message.reasoning)
+    total += estimateContextTokens(message.content || '')
+    if (message.reasoning) total += estimateContextTokens(message.reasoning)
   }
   return total
 })
@@ -192,6 +189,13 @@ function selectProjectContext(projectId: string | null) {
       />
       <div class="shrink-0 px-3 pb-3 pt-1 sm:px-5 sm:pb-4">
         <div class="mx-auto w-full max-w-[760px]">
+          <AgentQuestionCard
+            v-if="agent.pendingQuestion.value"
+            :question="agent.pendingQuestion.value"
+            class="mb-2"
+            @answer="agent.answerQuestion"
+            @skip="agent.skipQuestion"
+          />
           <TodoListStatus
             v-if="activeTodo"
             :key="agent.activeSessionId.value ?? 'draft'"

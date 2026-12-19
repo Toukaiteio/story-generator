@@ -15,6 +15,12 @@ export interface WritingStyleSkill {
   exemplars: string[]
 }
 
+/** One worked example of the voice: a reference passage and the same passage as chapter source. */
+export interface StyleReferenceSample {
+  text: string
+  source: string
+}
+
 export interface WritingStyle extends Timestamps {
   id: ID
   name: string
@@ -24,4 +30,7 @@ export interface WritingStyle extends Timestamps {
   tags: string[]
   isBuiltIn: boolean
   skill?: WritingStyleSkill
+  /** Prose the book should read like; decompiled into `samples` so the compiler sees source → prose pairs. */
+  reference?: string
+  samples?: StyleReferenceSample[]
 }

@@ -5,7 +5,6 @@ import BaseDrawer from '@/components/ui/BaseDrawer.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import ProviderList from './models/ProviderList.vue'
 import ProviderEditor from './models/ProviderEditor.vue'
-import AgentBindingsPanel from './models/AgentBindingsPanel.vue'
 import { useModelCatalog } from '@/app'
 import { useProviderEditorDraft } from '@/composables/useProviderEditorDraft'
 import { useToast } from '@/composables/useToast'
@@ -25,7 +24,6 @@ const open = computed({
   set: value => emit('update:modelValue', value),
 })
 
-const tab = ref<'providers' | 'binding'>('providers')
 const editorOpen = ref(providerDraft.value !== null)
 const pendingDeleteId = ref<string | null>(null)
 const syncingAll = ref(false)
@@ -34,10 +32,6 @@ const drawerTitle = computed(() => {
   if (!editorOpen.value) return 'Models'
   return providerDraft.value?.editingId ? 'Edit provider' : 'Add provider'
 })
-
-const chatCount = computed(() =>
-  store.modelOptions.filter(option => !option.supportsEmbeddings).length,
-)
 
 function openCreate(type?: ProviderType) {
   beginNew(type)
@@ -101,28 +95,12 @@ watch(open, value => {
         v-if="!editorOpen"
         class="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface-1 px-4 py-2"
       >
-        <div class="inline-flex items-center gap-0.5">
-          <button
-            type="button"
-            class="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-meta font-medium transition-colors"
-            :class="tab === 'providers' ? 'bg-surface-2 text-text-primary' : 'text-text-secondary hover:bg-surface-2/60 hover:text-text-primary'"
-            @click="tab = 'providers'"
-          >
-            <span>{{ tr('Providers') }}</span>
-            <span class="rounded bg-surface-1 px-1 text-2xs text-text-muted">{{ store.providers.length }}</span>
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-meta font-medium transition-colors"
-            :class="tab === 'binding' ? 'bg-surface-2 text-text-primary' : 'text-text-secondary hover:bg-surface-2/60 hover:text-text-primary'"
-            @click="tab = 'binding'"
-          >
-            <span>{{ tr('Agent binding') }}</span>
-            <span v-if="chatCount" class="rounded bg-surface-1 px-1 text-2xs text-text-muted">{{ chatCount }}</span>
-          </button>
+        <div class="inline-flex items-center gap-1.5 text-meta font-medium text-text-primary">
+          <span>{{ tr('Providers') }}</span>
+          <span class="rounded bg-surface-2 px-1.5 py-0.5 text-2xs text-text-muted">{{ store.providers.length }}</span>
         </div>
 
-        <div v-if="tab === 'providers'" class="flex shrink-0 items-center gap-1">
+        <div class="flex shrink-0 items-center gap-1">
           <button
             v-if="store.providers.length"
             type="button"
@@ -168,21 +146,19 @@ watch(open, value => {
 
       <div v-else class="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         <ProviderList
-          v-if="tab === 'providers'"
           :providers="store.providers"
           @create="openCreate"
           @edit="openEdit"
           @sync="syncProvider"
           @delete="pendingDeleteId = $event"
         />
-        <AgentBindingsPanel v-else />
       </div>
     </div>
 
     <ConfirmDialog
       :model-value="!!pendingDeleteId"
       :title="tr('Delete provider')"
-      :message="tr('Its models and role bindings are removed too.')"
+      :message="tr('Its models are removed too.')"
       :confirm-text="tr('Delete')"
       variant="danger"
       @update:model-value="value => { if (!value) pendingDeleteId = null }"

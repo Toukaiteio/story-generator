@@ -23,6 +23,8 @@ export const useWritingStyleStore = defineStore('writingStyle', () => {
     source: 'manual' | 'ai-generated'
     tags: string[]
     skill?: WritingStyle['skill']
+    reference?: string
+    samples?: WritingStyle['samples']
   }): WritingStyle {
     const style = writingStyleService.create(data)
     styles.value.push(style)

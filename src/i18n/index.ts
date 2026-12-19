@@ -4,6 +4,7 @@ import en from './en'
 import zh from './zh'
 import zhExtra from './zh-extra'
 import zhExtra2 from './zh-extra-2'
+import zhExtra3 from './zh-extra-3'
 
 export type AppLocale = 'en' | 'zh'
 
@@ -20,6 +21,7 @@ export const messages = {
       ...(zh.phrases ?? {}),
       ...zhExtra,
       ...zhExtra2,
+      ...zhExtra3,
     },
   },
 }
@@ -35,7 +37,9 @@ export const i18n = createI18n({
 
 export function setI18nLocale(locale: AppLocale) {
   i18n.global.locale.value = locale
-  document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en'
+  }
 }
 
 export function translatePhrase(source: string) {

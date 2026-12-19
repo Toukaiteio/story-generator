@@ -190,7 +190,12 @@ export async function runPiAgent(options: PiAgentRunOptions): Promise<PiAgentRun
         .filter((block): block is AgentToolCall => block.type === 'toolCall')
         .some(block => finalNames.includes(block.name))
       const toolFailed = isError || toolResultReportsError(result)
-      const shouldTerminate = !toolFailed && (batchHasFinalTool || await options.stopAfterToolCallRound?.())
+      // A repeatable final tool such as write_chapter is called once per section;
+      // the agent's stop predicate decides when the workflow is actually finished.
+      const workflowDone = options.stopAfterToolCallRound
+        ? await options.stopAfterToolCallRound()
+        : batchHasFinalTool
+      const shouldTerminate = !toolFailed && workflowDone
       if (shouldTerminate) {
         return { terminate: true }
       }
@@ -232,7 +237,8 @@ export async function runPiAgent(options: PiAgentRunOptions): Promise<PiAgentRun
         callId: event.toolCallId,
         name: event.toolName,
         status: details?.cancelled ? 'cancelled' : event.isError ? 'error' : 'success',
-        result: details,
+        // Calls rejected before execution (invalid arguments, unknown tool) carry details: {}.
+        result: typeof details?.content === 'string' ? details : undefined,
         detail: details?.content || resultText,
       })
       return

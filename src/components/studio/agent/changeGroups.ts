@@ -38,7 +38,7 @@ const GROUP_META: Record<ChangeGroupKey, { label: string; view: ChangeViewTarget
 }
 
 const GROUP_ORDER: ChangeGroupKey[] = ['bible', 'chapters', 'characters', 'elements']
-const FULL_REPLACE_KINDS = new Set(['replace_outline', 'set_chapter_content', 'update_chapter_plan'])
+const FULL_REPLACE_KINDS = new Set(['replace_outline', 'set_chapter_content', 'set_chapter_source', 'update_chapter_plan'])
 
 interface TargetDescriptor {
   key: string
@@ -96,6 +96,14 @@ function describeEntry(entry: ProposalLogEntry, order: number): TargetDescriptor
         subtitle: translatePhrase('Chapter plan'),
         sortOrder: p.chapterIndex * 10,
       }
+    case 'set_chapter_source':
+      return {
+        key: `chapter:${p.chapterIndex}:source`,
+        group: 'chapters',
+        title: formatChapterLabel(p.chapterIndex - 1),
+        subtitle: translatePhrase('Chapter source'),
+        sortOrder: p.chapterIndex * 10 + 2,
+      }
     case 'set_chapter_content':
     case 'edit_chapter_content':
       return {
@@ -112,6 +120,14 @@ function describeEntry(entry: ProposalLogEntry, order: number): TargetDescriptor
         title: p.title,
         subtitle: translatePhrase('New chapter'),
         sortOrder: 100_000 + order,
+      }
+    case 'delete_chapter':
+      return {
+        key: `chapter:${p.chapterIndex}:delete`,
+        group: 'chapters',
+        title: formatChapterLabel(p.chapterIndex - 1),
+        subtitle: translatePhrase('Delete chapter'),
+        sortOrder: p.chapterIndex * 10 + 9,
       }
     case 'create_character':
       return {

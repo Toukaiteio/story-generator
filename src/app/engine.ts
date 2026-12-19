@@ -1,5 +1,7 @@
 import { useGenerationStore } from '@/stores/generation'
 import { useProviderStore } from '@/stores/provider'
+import { useUiStore } from '@/stores/ui'
+import { decodeProviderModelRef } from '@/services/provider/catalog'
 import { providerManager } from '@/services/provider'
 import { getAgent } from '@/services/agent'
 import { extractJsonObject } from '@/services/agent/validation'
@@ -88,9 +90,13 @@ export interface StoryEngine {
 function resolveAgentModelRef(role: AgentType): ProviderModelRef | null {
   const providerStore = useProviderStore()
   providerManager.setProviders(providerStore.providers)
-  return providerStore.getAgentModelBinding(role)
-    ?? providerStore.getDefaultModelRefForRole(role)
-    ?? null
+  try {
+    const selected = decodeProviderModelRef(useUiStore().vibeModelRef)
+    if (selected && providerStore.isActiveChatModelRef(selected)) return selected
+  } catch {
+    // Headless callers may run without UI store initialized.
+  }
+  return providerStore.getDefaultModelRefForRole(role) ?? null
 }
 
 export function useStoryEngine(): StoryEngine {

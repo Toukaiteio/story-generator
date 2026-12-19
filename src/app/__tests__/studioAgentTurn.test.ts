@@ -132,6 +132,32 @@ describe('runStudioAgentTurn tool results', () => {
     expect(parsed.error.message).toContain('stopped the run')
   })
 
+  it('keeps the authored chapter source when compiling it fails', async () => {
+    const onProposal = vi.fn(async () => ({ accepted: true }))
+    const request = await startTurn({ onProposal })
+    mocks.generateChapterDraft.mockImplementationOnce(() => Promise.reject(
+      Object.assign(new Error('provider timeout'), { name: 'ChapterCompileError', source: '## 节拍 1: 开门\n- 动作: 林霜推门。' }),
+    ))
+
+    const result = await request.executeTool({ id: '1', name: 'write_chapter_draft', arguments: { chapterIndex: 1 } })
+    const parsed = JSON.parse(result.content)
+
+    expect(parsed.error).toMatchObject({ code: 'generation_failed', changed: true })
+    expect(parsed.error.hint).toContain('reuseSource true')
+    expect(onProposal).toHaveBeenCalledWith(expect.objectContaining({ kind: 'set_chapter_source', chapterIndex: 1 }), '1')
+  })
+
+  it('reports a failed draft as an unchanged failure when no source was authored', async () => {
+    const request = await startTurn()
+    mocks.generateChapterDraft.mockImplementationOnce(() => Promise.reject(new Error('provider timeout')))
+
+    const result = await request.executeTool({ id: '1', name: 'write_chapter_draft', arguments: { chapterIndex: 1 } })
+    const parsed = JSON.parse(result.content)
+
+    expect(parsed.error).toMatchObject({ code: 'generation_failed', changed: false })
+    expect(parsed.error.hint).toContain('No chapter content was saved')
+  })
+
   it('executes targeted edit_chapter_content and reports missing matches cleanly', async () => {
     const onProposal = vi.fn(async () => ({ accepted: true }))
     const request = await startTurn({ onProposal })

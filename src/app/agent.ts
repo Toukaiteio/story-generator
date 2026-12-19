@@ -1,18 +1,5 @@
 import type { ChatMessage, ProviderModelRef } from '@/types/provider'
 import type { ToolCall, ToolResult } from '@/services/provider/tools'
-import type { ToolCallStatusItem } from '@/components/ui/ToolCallStatus.vue'
-import {
-  GLOBAL_CHAT_PROJECT_ID,
-  type StoredVibeChatMessage,
-  type VibeConversationHistoryEntry,
-  type VibeConversationTopicSource,
-} from '@/services/vibeChatStorage'
-import {
-  cleanGeneratedSessionTitle,
-  deriveFallbackSessionTitle,
-  generateSessionTitle,
-  type SessionTitleInput,
-} from '@/services/agent/sessionTitle'
 import type { StoryProject } from '@/types/project'
 import type { Chapter } from '@/types/chapter'
 import { runAgentLoop, type LoopCallbacks } from '@/services/agent/loop'
@@ -30,75 +17,28 @@ import {
   type StudioProposal,
 } from '@/services/agent/studioAgentTools'
 import { generateChapterDraft } from '@/services/pipeline/chapterGeneration'
-import { issueMeetsSeverityThreshold } from '@/services/pipeline/chapterPlanEntries'
 import { toolCancelled, toolFailure, toolSuccess } from '@/services/agent/toolFeedback'
 import { generateId } from '@/lib/id'
 import { useProviderStore } from '@/stores/provider'
 import { useStoryProject, useWritingStyleLibrary } from './data'
 import { resolveModel } from './modelResolver'
+import {
+  PROPOSAL_TARGETS,
+  SYSTEM_DIRECTIVE,
+  type StudioAgentQuestion,
+  type StudioAgentTurnOptions,
+  type StudioAgentTurnResult,
+} from './agentContract'
 
 export { applyStudioProposal } from './studioProposalApply'
 export { parseToolFeedback } from '@/services/agent/toolFeedback'
-export { cleanGeneratedSessionTitle, deriveFallbackSessionTitle }
-export type { VibeConversationTopicSource }
+export { cleanGeneratedSessionTitle, deriveFallbackSessionTitle } from '@/services/agent/sessionTitle'
+export type { VibeConversationTopicSource } from '@/services/vibeChatStorage'
 export type { ParsedToolFeedback } from '@/services/agent/toolFeedback'
 export type { AgentTodoItem } from '@/services/agent/todolist'
-
-const AGENT_SCOPE_KEY = 'studio-agent'
-const SYSTEM_DIRECTIVE = [
-  'You are the author’s writing partner with full access to this novel. Use the read tools (including read_chapter_plan, read_characters, read_elements) to inspect the story before proposing changes.',
-  'Work in two distinct phases. First plan: build or refine the master outline and per-chapter plans with propose_story_outline and propose_chapter_plan. Never write chapter prose during planning.',
-  'Second, generate empty or rewritten chapters one at a time with write_chapter_draft. For targeted revisions or fixes inside an existing chapter, read the chapter first and use edit_chapter_content. Use proofread_chapter to audit a chapter for issues and polish_chapter for full-chapter prose polishing or de-AI passes. Use annotate_chapter to attach notes or explanations to exact excerpts instead of putting non-story commentary inside chapter prose. Never print chapter prose as assistant text; tool results carry all content.',
-  'Use update_character / delete_character and update_element / delete_element when modifying, renaming, advancing element states, or removing existing cast and elements—never duplicate them with create tools.',
-  'When the user pastes reference text to extract or imitate a writing style, inspect saved styles with read_writing_styles if needed, analyze the prose voice (tone, rhythm, diction, POV, pacing, dialogue), and call propose_writing_style with structured skill fields (signature, rules, antiPatterns, exemplars, whenToUse) and a full markdown content guide.',
-  'For complex multi-step work (3+ dependent edits, multi-chapter plans, or batch updates), call update_todolist first to set a short checklist (at most one in_progress item) and update it as steps finish.',
-  'When a requirement is ambiguous or a decision would change the direction of the story, call ask_user and wait for the answer instead of guessing.',
-  'Write tools only propose changes for review. State briefly what you proposed and let the user accept it.',
-  'Finish every completed task with a short summary in your own text: which chapters or fields changed, what the user should review, and the next sensible step. Never end a turn on a tool call alone.',
-].join('\n')
-
-export interface StudioAgentQuestion {
-  id: string
-  question: string
-  context: string
-  choices: string[]
-}
-
-export interface StudioProposalDecision {
-  accepted: boolean
-  /** The user explicitly declined; nothing was changed. */
-  declined?: boolean
-  /** Applying the proposal failed; the message explains what prevented it. */
-  error?: string
-}
-
-export interface StudioAgentTurnOptions {
-  prompt: string
-  history: ChatMessage[]
-  project: StoryProject
-  /**
-   * Live project state. Reads and chapter generation use this instead of the
-   * turn snapshot so writes earlier in the same turn are visible.
-   */
-  getProject?: () => StoryProject | null
-  /** Model chosen in the composer; falls back to the studioAgent role binding. */
-  modelRef?: ProviderModelRef | null
-  /** Apply write proposals immediately instead of waiting for review. */
-  autoApprove?: boolean
-  signal?: AbortSignal
-  onToken?: (token: string) => void
-  onReasoningToken?: (token: string) => void
-  onToolStatus?: (status: PiToolStatus) => void
-  onTodoList?: (items: AgentTodoItem[]) => void
-  onQuestion?: (question: StudioAgentQuestion) => Promise<string>
-  onProposal?: (proposal: StudioProposal, toolCallId?: string) => Promise<StudioProposalDecision>
-}
-
-export interface StudioAgentTurnResult {
-  content: string
-  messages: ChatMessage[]
-  todoItems?: AgentTodoItem[]
-}
+export { AGENT_SCOPE, generateAgentSessionTitle, toChatMessages, toStoredMessage, useAgentConversations } from './agentConversations'
+export type { AgentConversationPorts, AgentSessionTitleOptions } from './agentConversations'
+export type { StudioAgentQuestion, StudioAgentTurnResult, StudioProposalDecision } from './agentContract'
 
 function withAbort<T>(signal: AbortSignal | undefined, work: Promise<T>): Promise<T> {
   if (!signal) return work
@@ -122,23 +62,6 @@ function withAbort<T>(signal: AbortSignal | undefined, work: Promise<T>): Promis
   })
 }
 
-const PROPOSAL_TARGETS: Record<StudioProposal['kind'], string> = {
-  replace_outline: 'story outline',
-  set_bible: 'story bible',
-  create_chapter: 'new chapter',
-  update_chapter_plan: 'chapter plan',
-  set_chapter_content: 'chapter content',
-  edit_chapter_content: 'chapter content',
-  create_element: 'story element',
-  update_element: 'story element',
-  delete_element: 'story element',
-  create_character: 'character',
-  update_character: 'character',
-  delete_character: 'character',
-  save_writing_style: 'writing style',
-}
-
-/** Runs one interactive Agent turn with read, ask, and reviewable write tools. */
 export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promise<StudioAgentTurnResult> {
   const resolveProject = () => options.getProject ? options.getProject() : options.project
   const todoContext: { _todoList?: AgentTodoItem[] } = {}
@@ -154,7 +77,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
     toolCall: ToolCall,
     code: string,
     message: string,
-    details: { hint?: string; target?: string; received?: unknown } = {},
+    details: { hint?: string; target?: string; received?: unknown; changed?: boolean } = {},
   ): ToolResult => ({
     tool_call_id: toolCall.id,
     content: toolFailure(toolCall.name, code, message, details),
@@ -249,7 +172,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
       })
     }
 
-    if (name === 'proofread_chapter' || name === 'polish_chapter') {
+    if (name === 'polish_chapter') {
       const rawIndex = args.chapterIndex
       const index = Number(rawIndex)
       if (!Number.isInteger(index) || index < 1) {
@@ -273,35 +196,13 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
       }
       if (!chapter.content.trim()) {
         return fail(toolCall, 'empty_chapter', `Chapter ${index} ("${chapter.title}") has no prose yet.`, {
-          hint: 'Call write_chapter_draft first before proofreading or polishing.',
+          hint: 'Call write_chapter_draft first before polishing.',
           target: `chapter ${index}`,
         })
       }
       try {
         const { useStudioActions } = await import('./interactions')
         const interactions = useStudioActions()
-        if (name === 'proofread_chapter') {
-          await withAbort(options.signal, interactions.proofreadChapter(chapter.id))
-          const refreshed = resolveProject()?.chapters.find(item => item.id === chapter.id) ?? chapter
-          const minSeverity = useProviderStore().toolWorkflowSettings.minIssueSeverity
-          const allIssues = refreshed.proofreadingIssues ?? []
-          const matched = allIssues.filter(issue => !issue.ignored && issueMeetsSeverityThreshold(issue, minSeverity))
-          return ok(toolCall, {
-            chapterIndex: index,
-            title: chapter.title,
-            minSeverity,
-            totalFound: allIssues.length,
-            count: matched.length,
-            issues: matched.slice(0, 20).map(issue => ({
-              severity: issue.severity,
-              category: issue.category,
-              title: issue.title,
-              excerpt: issue.excerpt,
-              explanation: issue.explanation,
-              suggestedFix: issue.suggestedFix,
-            })),
-          })
-        }
         const instruction = typeof args.instruction === 'string' ? args.instruction.trim() : ''
         const polished = String(await withAbort(options.signal, interactions.polishChapter(chapter.id, instruction))).trim()
         if (!polished) {
@@ -348,11 +249,12 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
       }
     }
 
-    if (name === 'write_chapter_draft') {
+    if (name === 'write_chapter_draft' || name === 'compile_chapter') {
+      const isCompileOnly = name === 'compile_chapter'
       const rawIndex = args.chapterIndex
       const index = Number(rawIndex)
       if (!Number.isInteger(index) || index < 1) {
-        return fail(toolCall, 'invalid_arguments', `write_chapter_draft received chapterIndex=${JSON.stringify(rawIndex)}, which is not a positive integer.`, {
+        return fail(toolCall, 'invalid_arguments', `${name} received chapterIndex=${JSON.stringify(rawIndex)}, which is not a positive integer.`, {
           hint: 'Pass the 1-based number of an existing chapter, for example 3.',
           received: rawIndex,
         })
@@ -371,13 +273,22 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
         })
       }
       const title = project.chapters[position].title
+      if (isCompileOnly && !project.chapters[position].source?.trim()) {
+        return fail(toolCall, 'missing_source', `Chapter ${index} ("${title}") has no saved story structure to compile yet.`, {
+          hint: 'Call propose_chapter_source first to record the structure, or call write_chapter_draft to author structure and compile in one step.',
+          target: `chapter ${index}`,
+        })
+      }
+      const keepSource = (source: string, propose: NonNullable<StudioAgentTurnOptions['onProposal']>) =>
+        withAbort(options.signal, propose({ kind: 'set_chapter_source', chapterIndex: index, source }, toolCall.id))
+          .then(decision => decision.accepted && !decision.error)
       try {
         const instruction = typeof args.instruction === 'string' ? args.instruction : ''
         const requestedWords = Number(args.targetWords)
         const targetWords = Number.isFinite(requestedWords) && requestedWords > 0 ? Math.trunc(requestedWords) : undefined
         const generated: Chapter = await withAbort(
           options.signal,
-          generateChapterDraft(project, position, undefined, undefined, instruction, { targetWords }),
+          generateChapterDraft(project, position, undefined, undefined, instruction, { targetWords, reuseSource: isCompileOnly || args.reuseSource === true }),
         )
         const content = generated.content.trim()
         if (!content) {
@@ -391,7 +302,12 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
             hint: 'Report that the chapter could not be saved.',
           })
         }
-        const proposal: StudioProposal = { kind: 'set_chapter_content', chapterIndex: index, content }
+        const proposal: StudioProposal = {
+          kind: 'set_chapter_content',
+          chapterIndex: index,
+          content,
+          ...(generated.source?.trim() ? { source: generated.source } : {}),
+        }
         const decision = await withAbort(options.signal, options.onProposal(proposal, toolCall.id))
         if (decision.error) {
           return fail(toolCall, 'apply_failed', `Chapter ${index} ("${title}") draft was generated but could not be saved: ${decision.error}`, {
@@ -423,9 +339,15 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
         })
       } catch (error: any) {
         if (error?.name === 'AbortError' || options.signal?.aborted) throw error
+        const sourceKept = error?.name === 'ChapterCompileError' && options.onProposal
+          ? await keepSource(error.source, options.onProposal)
+          : false
         return fail(toolCall, 'generation_failed', `Draft generation for chapter ${index} ("${title}") failed: ${error?.message || 'unknown error'}`, {
-          hint: 'No chapter content was saved. Retry once only if the cause looks transient; otherwise report this failure to the user.',
+          hint: sourceKept
+            ? 'The chapter source was saved but not compiled. Call write_chapter_draft with reuseSource true to compile it; do not write a new source.'
+            : 'No chapter content was saved. Retry once only if the cause looks transient; otherwise report this failure to the user.',
           target: `chapter ${index}`,
+          changed: sourceKept,
         })
       }
     }
@@ -530,7 +452,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
           hint: 'Report that the change could not be proposed.',
         })
       }
-      const target = draft.kind === 'set_chapter_content' || draft.kind === 'update_chapter_plan'
+      const target = draft.kind === 'set_chapter_content' || draft.kind === 'set_chapter_source' || draft.kind === 'update_chapter_plan'
         ? `chapter ${draft.chapterIndex}`
         : PROPOSAL_TARGETS[draft.kind]
       const decision = await withAbort(options.signal, options.onProposal(draft, toolCall.id))
@@ -556,7 +478,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
     }
 
     return fail(toolCall, 'unsupported_tool', `Tool "${name}" is not available in this workspace.`, {
-      hint: 'Use only the tools listed in the tool definitions.',
+      hint: 'Use only the tools currently listed in the tool definitions. Do not retry this tool; if you need to check a chapter, read it with read_chapter_content and revise with edit_chapter_content.',
     })
   }
 
@@ -654,224 +576,3 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
   const todoItems = todoContext._todoList?.length ? [...todoContext._todoList] : undefined
   return { content, messages: result.messages, ...(todoItems ? { todoItems } : {}) }
 }
-
-export interface AgentSessionTitleOptions extends SessionTitleInput {
-  modelRef?: ProviderModelRef | null
-  signal?: AbortSignal
-}
-
-/**
- * Generates a short semantic title for a conversation using the active agent model.
- * Fails softly to '' when no provider is configured or the request fails.
- */
-export async function generateAgentSessionTitle(options: AgentSessionTitleOptions): Promise<string> {
-  try {
-    const { modelRef } = resolveModel('studioAgent', options.modelRef)
-    return await generateSessionTitle({
-      userPrompt: options.userPrompt,
-      assistantReply: options.assistantReply,
-      projectName: options.projectName,
-      language: options.language,
-      modelRef,
-      signal: options.signal,
-    })
-  } catch {
-    return ''
-  }
-}
-
-export interface AgentConversationPorts {
-  loadConversation: (key: string) => Promise<StoredVibeChatMessage[]>
-  saveConversation: (key: string, messages: StoredVibeChatMessage[]) => Promise<boolean>
-  listHistory: () => Promise<VibeConversationHistoryEntry[]>
-  listHistoryFor: (projectId: string, directoryPath?: string) => Promise<VibeConversationHistoryEntry[]>
-  createSession: (topic?: string) => Promise<VibeConversationHistoryEntry>
-  createSessionFor: (projectId: string, directoryPath?: string, topic?: string) => Promise<VibeConversationHistoryEntry>
-  renameSession: (
-    id: string,
-    topic?: string,
-    messageCount?: number,
-    topicSource?: VibeConversationTopicSource,
-  ) => Promise<void>
-  renameSessionFor?: (
-    projectId: string,
-    directoryPath: string | undefined,
-    id: string,
-    topic: string,
-    options?: {
-      topicSource?: VibeConversationTopicSource
-      onlyIfSourceIn?: Array<VibeConversationTopicSource | undefined>
-      updatedAt?: string
-    },
-  ) => Promise<boolean>
-  deleteSession: (id: string) => Promise<boolean>
-  deleteSessionFor: (projectId: string, directoryPath: string | undefined, id: string) => Promise<boolean>
-  adoptSession: (
-    projectId: string,
-    directoryPath: string | undefined,
-    topic: string,
-    messages: StoredVibeChatMessage[],
-    topicSource?: VibeConversationTopicSource,
-  ) => Promise<VibeConversationHistoryEntry>
-}
-
-/**
- * Agent transcripts live in the existing Vibe chat store, scoped per project.
- * Sessions are history entries; each entry's storageKey holds one conversation.
- * A global scope keeps project-less conversations (story creation) in app data.
- */
-export function useAgentConversations(options: {
-  scopeKey?: string
-  global?: boolean
-} = {}): AgentConversationPorts {
-  const store = useStoryProject()
-  const project = () => store.activeProject
-  const scopeKey = options.scopeKey ?? AGENT_SCOPE_KEY
-  const scope = () => options.global
-    ? { projectId: GLOBAL_CHAT_PROJECT_ID, directoryPath: undefined, scopeKey }
-    : {
-      projectId: project()?.id ?? '',
-      directoryPath: project()?.directoryPath,
-      scopeKey,
-    }
-
-  return {
-    loadConversation: async key => {
-      const s = scope()
-      if (!s.projectId || !key) return []
-      const { loadVibeConversation } = await import('./vibe')
-      const stored = await loadVibeConversation(s.projectId, s.directoryPath, key)
-      return stored?.messages ?? []
-    },
-    saveConversation: async (key, messages) => {
-      const s = scope()
-      if (!s.projectId || !key) return false
-      const { saveVibeConversation } = await import('./vibe')
-      return saveVibeConversation(s.projectId, s.directoryPath, key, messages)
-    },
-    listHistory: async () => {
-      const s = scope()
-      if (!s.projectId) return []
-      const { listVibeConversationHistory } = await import('./vibe')
-      return listVibeConversationHistory(s.projectId, s.directoryPath, s.scopeKey)
-    },
-    listHistoryFor: async (projectId, directoryPath) => {
-      if (!projectId) return []
-      const { listVibeConversationHistory } = await import('./vibe')
-      return listVibeConversationHistory(projectId, directoryPath, scopeKey)
-    },
-    createSession: async topic => {
-      const s = scope()
-      const { createVibeConversationHistoryEntry } = await import('./vibe')
-      return createVibeConversationHistoryEntry(s.projectId, s.directoryPath, s.scopeKey, {
-        category: 'agent',
-        event: 'chat',
-        topic,
-      })
-    },
-    createSessionFor: async (projectId, directoryPath, topic) => {
-      const { createVibeConversationHistoryEntry } = await import('./vibe')
-      return createVibeConversationHistoryEntry(projectId, directoryPath, scopeKey, {
-        category: 'agent',
-        event: 'chat',
-        topic,
-      })
-    },
-    renameSession: async (id, topic, messageCount, topicSource) => {
-      const s = scope()
-      const { updateVibeConversationHistoryEntry } = await import('./vibe')
-      await updateVibeConversationHistoryEntry(s.projectId, s.directoryPath, s.scopeKey, id, {
-        ...(topic === undefined ? {} : { topic }),
-        ...(topicSource === undefined ? {} : { topicSource }),
-        ...(messageCount === undefined ? {} : { messageCount }),
-      })
-    },
-    renameSessionFor: async (projectId, directoryPath, id, topic, renameOptions) => {
-      const targetProjectId = options.global ? GLOBAL_CHAT_PROJECT_ID : projectId
-      if (!targetProjectId || !id) return false
-      const { updateVibeConversationHistoryEntry } = await import('./vibe')
-      const updated = await updateVibeConversationHistoryEntry(
-        targetProjectId,
-        options.global ? undefined : directoryPath,
-        scopeKey,
-        id,
-        {
-          topic,
-          ...(renameOptions?.topicSource ? { topicSource: renameOptions.topicSource } : {}),
-          ...(renameOptions?.updatedAt ? { updatedAt: renameOptions.updatedAt } : {}),
-        },
-        renameOptions?.onlyIfSourceIn ? { onlyIfSourceIn: renameOptions.onlyIfSourceIn } : undefined,
-      )
-      return Boolean(updated)
-    },
-    deleteSession: async id => {
-      const s = scope()
-      const { removeVibeConversationHistoryEntry } = await import('./vibe')
-      return removeVibeConversationHistoryEntry(s.projectId, s.directoryPath, s.scopeKey, id)
-    },
-    deleteSessionFor: async (projectId, directoryPath, id) => {
-      const { removeVibeConversationHistoryEntry } = await import('./vibe')
-      return removeVibeConversationHistoryEntry(projectId, directoryPath, scopeKey, id)
-    },
-    adoptSession: async (targetProjectId, targetDirectoryPath, topic, messages, topicSource) => {
-      const {
-        createVibeConversationHistoryEntry,
-        saveVibeConversation,
-        updateVibeConversationHistoryEntry,
-      } = await import('./vibe')
-      const entry = await createVibeConversationHistoryEntry(targetProjectId, targetDirectoryPath, AGENT_SCOPE_KEY, {
-        category: 'agent',
-        event: 'chat',
-        topic,
-        topicSource,
-      })
-      await saveVibeConversation(targetProjectId, targetDirectoryPath, entry.storageKey, messages)
-      await updateVibeConversationHistoryEntry(targetProjectId, targetDirectoryPath, AGENT_SCOPE_KEY, entry.id, {
-        topic,
-        ...(topicSource ? { topicSource } : {}),
-        messageCount: messages.length,
-      })
-      return entry
-    },
-  }
-}
-
-function messageHistoryText(message: StoredVibeChatMessage): string {
-  const contentBlocks = message.workBlocks
-    ?.filter(block => block.type === 'content' && block.text?.trim())
-    .map(block => block.text.trim())
-  if (contentBlocks?.length) return contentBlocks.join('\n\n')
-  return message.content
-}
-
-/** Converts transcript messages into the shape runAgentLoop expects. */
-export function toChatMessages(messages: StoredVibeChatMessage[]): ChatMessage[] {
-  return messages
-    .filter(message => message.role === 'user' || message.role === 'assistant')
-    .map(message => ({ role: message.role, content: messageHistoryText(message) }))
-}
-
-/** Wraps a plain chat message for persistence, carrying its work artifacts. */
-export function toStoredMessage(
-  role: StoredVibeChatMessage['role'],
-  content: string,
-  reasoning = '',
-  extras: Pick<StoredVibeChatMessage, 'toolStatuses' | 'proposals' | 'workBlocks' | 'todoItems'> & {
-    id?: string
-    timestamp?: string
-  } = {},
-): StoredVibeChatMessage {
-  return {
-    id: extras.id || generateId(),
-    role,
-    content,
-    ...(reasoning ? { reasoning } : {}),
-    ...(extras.toolStatuses?.length ? { toolStatuses: extras.toolStatuses } : {}),
-    ...(extras.workBlocks?.length ? { workBlocks: extras.workBlocks } : {}),
-    ...(extras.proposals?.length ? { proposals: extras.proposals } : {}),
-    ...(extras.todoItems?.length ? { todoItems: extras.todoItems } : {}),
-    timestamp: extras.timestamp || new Date().toISOString(),
-  }
-}
-
-export const AGENT_SCOPE = AGENT_SCOPE_KEY

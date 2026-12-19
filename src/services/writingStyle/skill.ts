@@ -38,6 +38,8 @@ export function buildWritingStyleSnapshot(
     content,
     tags: style.tags,
     skill: style.skill,
+    reference: style.reference,
+    samples: style.samples,
     capturedAt,
   }
 }

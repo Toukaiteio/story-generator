@@ -35,13 +35,16 @@ const TOOL_ROWS: Record<string, { kind: ToolRowKind; object: string }> = {
   read_chapters: { kind: 'read', object: 'Chapters' },
   read_chapter_plan: { kind: 'read', object: 'Chapter plan' },
   read_chapter_content: { kind: 'read', object: 'Chapter text' },
+  read_chapter_source: { kind: 'read', object: 'Chapter source' },
   read_characters: { kind: 'read', object: 'Characters' },
   read_elements: { kind: 'read', object: 'Elements' },
   read_writing_styles: { kind: 'read', object: 'Writing styles' },
   propose_story_outline: { kind: 'propose', object: 'Story outline' },
   propose_story_bible: { kind: 'propose', object: 'Story bible' },
   propose_chapter: { kind: 'propose', object: 'New chapter' },
+  delete_chapter: { kind: 'propose', object: 'Delete chapter' },
   propose_chapter_plan: { kind: 'propose', object: 'Chapter plan' },
+  propose_chapter_source: { kind: 'propose', object: 'Chapter source' },
   propose_element: { kind: 'propose', object: 'Story element' },
   update_element: { kind: 'propose', object: 'Update story element' },
   delete_element: { kind: 'propose', object: 'Delete story element' },
@@ -49,8 +52,8 @@ const TOOL_ROWS: Record<string, { kind: ToolRowKind; object: string }> = {
   update_character: { kind: 'propose', object: 'Update character' },
   delete_character: { kind: 'propose', object: 'Delete character' },
   write_chapter_draft: { kind: 'write', object: 'Chapter draft' },
+  compile_chapter: { kind: 'write', object: 'Compile chapter' },
   edit_chapter_content: { kind: 'write', object: 'Edit chapter prose' },
-  proofread_chapter: { kind: 'run', object: 'Proofread chapter' },
   polish_chapter: { kind: 'write', object: 'Polish chapter' },
   annotate_chapter: { kind: 'run', object: 'Annotate chapter' },
   propose_writing_style: { kind: 'propose', object: 'Writing style' },
@@ -64,8 +67,10 @@ const PROPOSAL_TOOL_NAMES: Record<StudioProposalKind, string> = {
   replace_outline: 'propose_story_outline',
   set_bible: 'propose_story_bible',
   create_chapter: 'propose_chapter',
+  delete_chapter: 'delete_chapter',
   update_chapter_plan: 'propose_chapter_plan',
   set_chapter_content: 'write_chapter_draft',
+  set_chapter_source: 'propose_chapter_source',
   edit_chapter_content: 'edit_chapter_content',
   create_element: 'propose_element',
   update_element: 'update_element',
@@ -128,11 +133,15 @@ export function proposalSummary(entry: AgentProposalEntry): string {
       return p.name
     case 'create_chapter':
       return p.title
+    case 'delete_chapter':
+      return formatChapterLabel(p.chapterIndex - 1)
     case 'update_chapter_plan': {
       const chapter = formatChapterLabel(p.chapterIndex - 1)
       return p.title ? `${chapter} · ${p.title}` : chapter
     }
     case 'set_chapter_content':
+      return formatChapterLabel(p.chapterIndex - 1)
+    case 'set_chapter_source':
       return formatChapterLabel(p.chapterIndex - 1)
     case 'edit_chapter_content':
       return `${formatChapterLabel(p.chapterIndex - 1)} (${p.edits.length})`

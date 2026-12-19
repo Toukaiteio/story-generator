@@ -3,6 +3,7 @@ import type { StoryProject } from '@/types/project'
 import type { WritingStyle } from '@/types/writingStyle'
 import { isOpenEndedLength, plannedChapterCount } from '@/services/storyLength'
 import { formatStyleSkill } from '@/services/writingStyle/skill'
+import { countWords } from '@/services/agent/validation'
 
 export const STUDIO_READ_TOOLS: ToolDefinition[] = [
   {
@@ -18,6 +19,15 @@ export const STUDIO_READ_TOOLS: ToolDefinition[] = [
   {
     name: 'read_chapter_plan',
     description: 'Read the full structured plan (objective, conflict, key events, character actions, info reveals, ending hook) and summary for one chapter.',
+    parameters: {
+      type: 'object',
+      properties: { chapterIndex: { type: 'number', description: '1-based chapter number.' } },
+      required: ['chapterIndex'],
+    },
+  },
+  {
+    name: 'read_chapter_source',
+    description: 'Read the chapter source (scenes and beats) a chapter is compiled from, by its 1-based number. Change it through propose_chapter_source.',
     parameters: {
       type: 'object',
       properties: { chapterIndex: { type: 'number', description: '1-based chapter number.' } },
@@ -153,6 +163,12 @@ export function readStudioResource(
       return resourceText(found.chapter.content.trim() || '(this chapter has no prose yet)')
     }
 
+    case 'read_chapter_source': {
+      const found = requireChapter(args, project, name)
+      if (!found.ok) return found
+      return resourceText(found.chapter.source?.trim() || '(this chapter has no source yet)')
+    }
+
     case 'read_characters': {
       if (!project.characters.length) return resourceText('No characters yet.')
       const byId = new Map(project.characters.map(item => [item.id, item.name]))
@@ -215,6 +231,9 @@ export function readStudioResource(
           match.tags.length ? `Tags: ${match.tags.join(', ')}` : '',
           skillText,
           match.content.trim() ? `Style guide:\n${match.content.trim()}` : '',
+          match.reference?.trim()
+            ? `Reference prose: ${countWords(match.reference)} words, ${match.samples?.length ?? 0} decompiled source→prose sample(s).`
+            : '',
         ].filter(Boolean).join('\n\n'))
       }
 

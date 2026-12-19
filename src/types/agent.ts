@@ -1,6 +1,6 @@
 import type { ID, Timestamps } from './common'
 
-export type AgentType = 'outline' | 'detailer' | 'character' | 'storyPlanner' | 'chapterTitlePlanner' | 'chapterPlanner' | 'writer' | 'editingAI' | 'proofreader' | 'polisher' | 'relationshipTracker' | 'skillAgent' | 'studioAgent'
+export type AgentType = 'outline' | 'detailer' | 'character' | 'storyPlanner' | 'chapterTitlePlanner' | 'chapterPlanner' | 'writer' | 'author' | 'compiler' | 'editingAI' | 'proofreader' | 'polisher' | 'relationshipTracker' | 'skillAgent' | 'studioAgent'
 export type AgentRunStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
 
 export interface AgentDefinition {

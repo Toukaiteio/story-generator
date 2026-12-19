@@ -1,5 +1,6 @@
 import type { StoryProject } from '@/types/project'
 import type { Chapter } from '@/types/chapter'
+import type { AgentType } from '@/types/agent'
 import type { ProviderModelRef } from '@/types/provider'
 import { getAgent } from '@/services/agent'
 import { useProviderStore } from '@/stores/provider'
@@ -26,10 +27,13 @@ export interface FullRuntime {
   writerModel: ProviderModelRef
   proofreaderModel: ProviderModelRef
   polisherModel: ProviderModelRef
+  decompilerModel: ProviderModelRef | null
   storyPlannerAgent: ReturnType<typeof getAgent>
   chapterTitlePlannerAgent: ReturnType<typeof getAgent>
   chapterPlannerAgent: ReturnType<typeof getAgent>
   writerAgent: ReturnType<typeof getAgent>
+  authorAgent: ReturnType<typeof getAgent>
+  compilerAgent: ReturnType<typeof getAgent>
   proofreaderAgent: ReturnType<typeof getAgent>
   polisherAgent: ReturnType<typeof getAgent>
   relationshipTrackerAgent: ReturnType<typeof getAgent>
@@ -50,6 +54,14 @@ export function getModelForStage(
         : 'polisher'
 
   return providerStore.requireAgentModelRef(role)
+}
+
+/** The role's own binding, or null so the caller can fall back to a sibling stage's model. */
+function roleModel(
+  providerStore: ReturnType<typeof useProviderStore>,
+  role: Extract<AgentType, 'author' | 'compiler' | 'skillAgent'>,
+): ProviderModelRef | null {
+  return providerStore.getAvailableModelRefForRole(role)
 }
 
 export function getContextTokens(
@@ -118,7 +130,7 @@ export function preparePlanningRuntime(): PlanningRuntime {
   outlineAgent.setModel(planningModel, 2048, 0.55, getContextTokens(providerStore, planningModel))
   storyPlannerAgent.setModel(planningModel, 64000, 0.6, getContextTokens(providerStore, planningModel))
 
-  const characterModel = providerStore.getAgentModelBinding('character') ?? providerStore.getDefaultModelRefForRole('character')
+  const characterModel = providerStore.getAvailableModelRefForRole('character')
   characterAgent.setModel(
     characterModel ?? null,
     4096,
@@ -153,6 +165,8 @@ export function prepareRuntime(): FullRuntime {
   const chapterTitlePlannerAgent = getAgent('chapterTitlePlanner')
   const chapterPlannerAgent = getAgent('chapterPlanner')
   const writerAgent = getAgent('writer')
+  const authorAgent = getAgent('author')
+  const compilerAgent = getAgent('compiler')
   const proofreaderAgent = getAgent('proofreader')
   const polisherAgent = getAgent('polisher')
   const relationshipTrackerAgent = getAgent('relationshipTracker')
@@ -161,6 +175,11 @@ export function prepareRuntime(): FullRuntime {
   chapterTitlePlannerAgent.setModel(chapterPlannerModel, 64000, 0.7, getContextTokens(providerStore, chapterPlannerModel))
   chapterPlannerAgent.setModel(chapterPlannerModel, 64000, 0.6, getContextTokens(providerStore, chapterPlannerModel))
   writerAgent.setModel(writerModel, 64000, 0.8, getContextTokens(providerStore, writerModel))
+  const authorModel = roleModel(providerStore, 'author') ?? writerModel
+  const compilerModel = roleModel(providerStore, 'compiler') ?? writerModel
+  authorAgent.setModel(authorModel, 64000, 0.7, getContextTokens(providerStore, authorModel))
+  compilerAgent.setModel(compilerModel, 64000, 0.8, getContextTokens(providerStore, compilerModel))
+  const decompilerModel = roleModel(providerStore, 'skillAgent') ?? chapterPlannerModel
   proofreaderAgent.setModel(proofreaderModel, 64000, 0.2, getContextTokens(providerStore, proofreaderModel))
   polisherAgent.setModel(polisherModel, 64000, 0.5, getContextTokens(providerStore, polisherModel))
   /**
@@ -178,10 +197,13 @@ export function prepareRuntime(): FullRuntime {
     writerModel,
     proofreaderModel,
     polisherModel,
+    decompilerModel,
     storyPlannerAgent,
     chapterTitlePlannerAgent,
     chapterPlannerAgent,
     writerAgent,
+    authorAgent,
+    compilerAgent,
     proofreaderAgent,
     polisherAgent,
     relationshipTrackerAgent,

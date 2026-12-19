@@ -111,6 +111,18 @@ export async function applyStudioProposal(project: StoryProject, proposal: Studi
       return
     }
 
+    case 'delete_chapter': {
+      const target = chapterAt(proposal.chapterIndex)
+      const remaining = project.chapters
+        .filter(item => item.id !== target.id)
+        .sort((a, b) => a.index - b.index)
+        .map((item, idx) => ({ ...item, index: idx, updatedAt: now }))
+      await commit(`delete chapter ${proposal.chapterIndex}`, {
+        chapters: remaining,
+      })
+      return
+    }
+
     case 'update_chapter_plan': {
       chapterAt(proposal.chapterIndex)
       const chapters = project.chapters.map(chapter => {
@@ -138,7 +150,7 @@ export async function applyStudioProposal(project: StoryProject, proposal: Studi
       }
       const chapters = project.chapters.map(chapter =>
         chapter.index === proposal.chapterIndex - 1
-          ? { ...chapter, content: proposal.content, status: 'draft' as const, updatedAt: now }
+          ? { ...chapter, content: proposal.content, ...(proposal.source?.trim() ? { source: proposal.source } : {}), status: 'draft' as const, updatedAt: now }
           : chapter,
       )
       const saved = await commit(`content for chapter ${proposal.chapterIndex}`, { chapters })
@@ -146,6 +158,17 @@ export async function applyStudioProposal(project: StoryProject, proposal: Studi
       if (!savedChapter || savedChapter.content !== proposal.content) {
         throw new Error(`Chapter ${proposal.chapterIndex} was saved but the stored prose does not match the generated draft.`)
       }
+      return
+    }
+
+    case 'set_chapter_source': {
+      chapterAt(proposal.chapterIndex)
+      const chapters = project.chapters.map(chapter =>
+        chapter.index === proposal.chapterIndex - 1
+          ? { ...chapter, source: proposal.source, updatedAt: now }
+          : chapter,
+      )
+      await commit(`source for chapter ${proposal.chapterIndex}`, { chapters })
       return
     }
 
@@ -309,6 +332,8 @@ export async function applyStudioProposal(project: StoryProject, proposal: Studi
             ...(proposal.tags !== undefined ? { tags: proposal.tags } : {}),
             content: proposal.content,
             ...(proposal.skill ? { skill: proposal.skill } : {}),
+            // A changed reference invalidates the decompiled pairs; they are rebuilt on the next compile.
+            ...(proposal.reference !== undefined ? { reference: proposal.reference || undefined, samples: undefined } : {}),
           })
           target = library.getStyleById(target.id) ?? target
         }
@@ -320,6 +345,7 @@ export async function applyStudioProposal(project: StoryProject, proposal: Studi
           source: 'ai-generated',
           tags: proposal.tags ?? [],
           ...(proposal.skill ? { skill: proposal.skill } : {}),
+          ...(proposal.reference ? { reference: proposal.reference } : {}),
         })
       }
 

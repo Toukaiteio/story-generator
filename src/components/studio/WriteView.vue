@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Eye,
   Focus,
+  ListTree,
   MessageSquareText,
   PenLine,
   Play,
@@ -21,6 +22,7 @@ import StudioViewHeader from './StudioViewHeader.vue'
 import ElementMarkPopover from './ElementMarkPopover.vue'
 import ProofreadingReview from './ProofreadingReview.vue'
 import ChapterAnnotationsPanel from './ChapterAnnotationsPanel.vue'
+import StoryStructureView from './StoryStructureView.vue'
 import ContextCapsules from './ContextCapsules.vue'
 import ElementProposalList from './ElementProposalList.vue'
 import {
@@ -240,8 +242,13 @@ function plainParagraphHtml(text: string): string {
 const issues = computed(() => chapter.value?.proofreadingIssues ?? [])
 const annotations = computed(() => chapter.value?.annotations ?? [])
 const annotationsOpen = ref(false)
+const structureOpen = ref(false)
+const chapterSource = computed(() => chapter.value?.source?.trim() ?? '')
 
-watch(() => chapter.value?.id, () => { annotationsOpen.value = false })
+watch(() => chapter.value?.id, () => {
+  annotationsOpen.value = false
+  structureOpen.value = false
+})
 
 async function removeAnnotation(id: string) {
   const currentProject = project.value
@@ -336,6 +343,19 @@ const selectionMenu = computed<DropdownItem[]>(() => [
         >
       </template>
       <template #actions>
+        <button
+          v-if="chapterSource"
+          type="button"
+          class="capsule h-8 min-h-8 gap-1 px-2.5 text-meta sm:px-3"
+          :class="structureOpen ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
+          :aria-expanded="structureOpen"
+          :title="tr('Chapter source')"
+          @click="structureOpen = !structureOpen; if (structureOpen) annotationsOpen = false"
+        >
+          <ListTree :size="13" />
+          <span class="hidden sm:inline">{{ tr('Chapter source') }}</span>
+        </button>
+
         <button
           v-if="annotations.length"
           type="button"
@@ -545,6 +565,29 @@ const selectionMenu = computed<DropdownItem[]>(() => [
             @polish-all="polishAll"
             @close="reviewOpen = false"
           />
+        </aside>
+
+        <aside
+          v-else-if="structureOpen && chapterSource"
+          class="fixed inset-0 z-[75] flex w-full shrink-0 flex-col overflow-hidden bg-surface-1 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:w-[340px] md:border-l md:border-[var(--app-border-hairline)] md:bg-surface-2/35 md:py-0"
+        >
+          <header class="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--app-border-hairline)] bg-surface-1/80 px-4 py-3">
+            <div class="flex min-w-0 items-center gap-1.5">
+              <ListTree :size="15" class="shrink-0 text-accent" />
+              <span class="truncate text-caption font-semibold text-text-primary">{{ tr('Chapter source') }}</span>
+            </div>
+            <button
+              type="button"
+              class="app-icon-button h-7 w-7"
+              :aria-label="tr('Close')"
+              @click="structureOpen = false"
+            >
+              <X :size="15" />
+            </button>
+          </header>
+          <div class="min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
+            <StoryStructureView :source="chapterSource" />
+          </div>
         </aside>
 
         <aside

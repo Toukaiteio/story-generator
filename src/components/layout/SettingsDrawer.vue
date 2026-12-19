@@ -21,7 +21,7 @@ import BaseDrawer from '@/components/ui/BaseDrawer.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
-import { useModelCatalog } from '@/app'
+import { useModelCatalog, type ChapterPipeline } from '@/app'
 import { useUiStore } from '@/stores/ui'
 import { useToast } from '@/composables/useToast'
 import { useStorageStatus } from '@/composables/useStorageStatus'
@@ -54,6 +54,10 @@ const chapterWordsPresets = [
   { label: '3K', value: 3000 },
   { label: '5K', value: 5000 },
 ]
+const pipelineOptions = computed<Array<{ label: string; value: ChapterPipeline }>>(() => [
+  { label: tr('Source → compile'), value: 'source' },
+  { label: tr('Direct'), value: 'direct' },
+])
 const severityOptions = [
   { label: tr('Low'), value: 'low' },
   { label: tr('Medium'), value: 'medium' },
@@ -306,6 +310,22 @@ function savePrompt() {
               :options="severityOptions"
               @update:model-value="catalog.setMinIssueSeverity($event as any)"
             />
+          </section>
+
+          <section>
+            <p class="mb-1.5 text-meta font-medium text-text-secondary">{{ tr('Chapter pipeline') }}</p>
+            <div class="inline-flex items-center gap-0.5 rounded-lg bg-surface-2/70 p-0.5">
+              <button
+                v-for="item in pipelineOptions"
+                :key="item.value"
+                type="button"
+                class="h-7 rounded-md px-2.5 text-meta font-medium transition-colors"
+                :class="catalog.toolWorkflowSettings.chapterPipeline === item.value ? 'bg-surface-1 text-text-primary shadow-sm' : 'text-text-secondary hover:text-text-primary'"
+                @click="catalog.setChapterPipeline(item.value)"
+              >
+                {{ item.label }}
+              </button>
+            </div>
           </section>
 
           <section>

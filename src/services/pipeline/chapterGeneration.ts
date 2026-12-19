@@ -1,7 +1,6 @@
 import type { StoryProject } from '@/types/project'
 import type { Chapter } from '@/types/chapter'
 import { buildCharacterContextForTask, buildPreviousSummary, buildProjectRelationshipContext } from './context'
-import { buildElementContextForChapter } from '@/services/elements'
 import { getLinkedKnowledgeBases, resolveChapterCount, prepareRuntime, getCanvasContextForChapter } from './runtime'
 import { sanitizeGeneratedChapterContent } from '@/services/writingFormat'
 import { buildProofreadingSegments } from '@/services/proofreading/chunking'
@@ -12,99 +11,7 @@ import { useProviderStore } from '@/stores/provider'
 
 import { issueMeetsSeverityThreshold, formatCurrentChapterPlanContext, chapterToPlanEntry } from './chapterPlanEntries'
 
-export async function generateChapterDraft(
-  project: StoryProject,
-  chapterIndex: number,
-  onToken?: (token: string) => void,
-  onIntermediateChapter?: (chapter: Chapter) => void | Promise<void>,
-  instruction?: string,
-  options?: { targetWords?: number }
-) {
-  const { writerAgent } = prepareRuntime()
-  const chapter = project.chapters[chapterIndex]
-  if (!chapter) throw new Error(`Chapter at position ${chapterIndex + 1} not found`)
-  const chapterNumber = chapter.index + 1
-
-  const configuredMinWords = useProviderStore().toolWorkflowSettings.chapterMinWords
-  const requestedWords = Number(options?.targetWords)
-  const chapterMinWords = Number.isFinite(requestedWords) && requestedWords > 0
-    ? Math.trunc(requestedWords)
-    : configuredMinWords
-
-  const knowledgeBases = getLinkedKnowledgeBases(project)
-  const relationshipContext = `Relationship query tools are available. Query prior relationship state at chapterIndex ${Math.max(-1, chapter.index - 1)} only for characters whose dynamics matter in this chapter.`
-
-  const writerContext: Record<string, any> = {
-    chapterOutline: chapter.outline,
-    chapterTitle: chapter.title,
-    chapterIndex,
-    chapterNumber,
-    chapterMinWords,
-    characters: buildCharacterContextForTask(project.characters, 'writing'),
-    relationships: relationshipContext,
-    previousSummary: buildPreviousSummary(project, chapterIndex),
-    elements: buildElementContextForChapter(project.elements, chapter.index),
-    canvasContext: getCanvasContextForChapter(project, chapter),
-    stepInstruction: stepInstructionBlock(instruction),
-    language: project.language,
-    style: buildProjectStylePrompt(project),
-    project: buildProjectRelationshipContext(project),
-    writingFormat: project.writingFormat,
-    knowledgeBases,
-  }
-
-  let lastSavedContent = ''
-  const saveIntermediateChapter = async () => {
-    const draftContent = sanitizeGeneratedChapterContent(
-      typeof writerContext._chapterContent === 'string' ? writerContext._chapterContent : '',
-      {
-        writingFormat: project.writingFormat,
-        writingStyle: project.style,
-        chapterTitle: chapter.title,
-        chapterNumber,
-      }
-    )
-    if (!draftContent || draftContent === lastSavedContent) return
-
-    lastSavedContent = draftContent
-    await onIntermediateChapter?.({
-      ...chapter,
-      content: draftContent,
-      summary: typeof writerContext._chapterSummary === 'string' && writerContext._chapterSummary.trim()
-        ? writerContext._chapterSummary.trim()
-        : `${draftContent.substring(0, 200)}...`,
-      status: 'writing' as const,
-    })
-  }
-  writerContext._onChapterDraftUpdate = saveIntermediateChapter
-
-  const writerResult = await writerAgent.execute(writerContext, onToken)
-  await saveIntermediateChapter()
-  const chapterContent = sanitizeGeneratedChapterContent(
-    typeof writerContext._chapterContent === 'string' && writerContext._chapterContent.trim()
-      ? writerContext._chapterContent
-      : writerResult.content,
-    {
-      writingFormat: project.writingFormat,
-      writingStyle: project.style,
-      chapterTitle: chapter.title,
-      chapterNumber,
-    }
-  )
-  const chapterSummary = typeof writerContext._chapterSummary === 'string' && writerContext._chapterSummary.trim()
-    ? writerContext._chapterSummary.trim()
-    : `${chapterContent.substring(0, 200)}...`
-
-  return {
-    ...chapter,
-    content: chapterContent,
-    proofreadingIssues: [],
-    proofreadingIssuesStale: false,
-    polishedContent: '',
-    summary: chapterSummary,
-    status: 'draft' as const,
-  }
-}
+export { generateChapterDraft, type ChapterDraftOptions } from './chapterDraft'
 
 export async function proofreadChapter(
   project: StoryProject,

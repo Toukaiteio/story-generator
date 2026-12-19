@@ -3,7 +3,7 @@ import type { CanvasState } from './canvas'
 import type { Chapter } from './chapter'
 import type { Character } from './character'
 import type { StoryElement } from './element'
-import type { WritingStyleSkill } from './writingStyle'
+import type { StyleReferenceSample, WritingStyleSkill } from './writingStyle'
 import type { CharacterRelationshipEvent } from './relationship'
 
 export type StoryLength = 'short' | 'medium' | 'long'
@@ -30,6 +30,8 @@ export interface ProjectWritingStyleSnapshot {
   content: string
   tags?: string[]
   skill?: WritingStyleSkill
+  reference?: string
+  samples?: StyleReferenceSample[]
   capturedAt: string
 }
 

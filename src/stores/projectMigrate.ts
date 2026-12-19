@@ -4,7 +4,7 @@ import type { Chapter } from '@/types/chapter'
 import type { Character, CharacterRole } from '@/types/character'
 import { normalizeElements } from '@/services/elements'
 import { normalizeCanvas } from '@/services/canvas/graph'
-import { normalizeStyleSkill } from '@/services/writingStyle/storage'
+import { normalizeStyleSamples, normalizeStyleReference, normalizeStyleSkill } from '@/services/writingStyle/storage'
 
 const MAX_CHAPTER_COUNT = 9999
 
@@ -101,6 +101,7 @@ function normalizeChapter(raw: any, fallbackIndex: number, usedIds: Set<string>)
     polishedContent,
     status,
     summary: typeof raw?.summary === 'string' ? raw.summary : '',
+    ...(typeof raw?.source === 'string' && raw.source.trim() ? { source: raw.source } : {}),
     characterStateUpdates: raw?.characterStateUpdates && typeof raw.characterStateUpdates === 'object' ? raw.characterStateUpdates : {},
     conceptScanChars: Number.isFinite(Number(raw?.conceptScanChars)) && Number(raw?.conceptScanChars) > 0
       ? Math.trunc(Number(raw?.conceptScanChars))
@@ -280,7 +281,9 @@ export function normalizeWritingStyleSnapshot(value: any, styleId: string, style
   if (value && typeof value === 'object') {
     const snapshotId = typeof value.id === 'string' && value.id.trim() ? value.id.trim() : styleId
     const content = typeof value.content === 'string' ? value.content : style
-    if (snapshotId && snapshotId !== 'default' && content.trim()) {
+    const reference = normalizeStyleReference(value.reference)
+    // A style can be reference prose alone, with no written guide.
+    if (snapshotId && snapshotId !== 'default' && (content.trim() || reference)) {
       return {
         id: snapshotId,
         name: typeof value.name === 'string' && value.name.trim() ? value.name.trim() : 'Project Writing Style',
@@ -288,6 +291,8 @@ export function normalizeWritingStyleSnapshot(value: any, styleId: string, style
         content,
         tags: Array.isArray(value.tags) ? value.tags.map((item: any) => String(item).trim()).filter(Boolean) : [],
         skill: normalizeStyleSkill(value.skill),
+        reference,
+        samples: normalizeStyleSamples(value.samples),
         capturedAt: typeof value.capturedAt === 'string' ? value.capturedAt : new Date().toISOString(),
       }
     }

@@ -1,9 +1,12 @@
 import { useProjectStore } from '@/stores/project'
 import { useProviderStore } from '@/stores/provider'
+import type { ChapterPipeline } from '@/stores/provider'
 import { useKnowledgeStore } from '@/stores/knowledge'
 import { useWritingStyleStore } from '@/stores/writingStyle'
 import { useUiStore } from '@/stores/ui'
 import { providerManager } from '@/services/provider'
+
+export type { ChapterPipeline }
 
 /**
  * Read/command ports for the data the UI renders. These are intentionally thin:

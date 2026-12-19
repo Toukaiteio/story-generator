@@ -199,6 +199,8 @@ Base tool available to every agent:
         } else if (status.result) {
           const call: ToolCall = { id: status.callId, name: status.name, arguments: status.args ?? {} }
           onToken(`\n${this.formatToolResultSummary(call, status.result, context)}\n`)
+        } else if (status.status === 'error' && status.detail) {
+          onToken(`\n[Tool ${status.name} failed: ${status.detail}]\n`)
         }
         const current = this.getToolResultContent(context)
         if (typeof current === 'string' && current.length > lastStreamedToolContent.length) {
@@ -261,7 +263,7 @@ Base tool available to every agent:
   protected getStructuredResult(_context: Record<string, any>): any { return undefined }
 
   protected formatToolResultSummary(toolCall: ToolCall, result: ToolResult, context: Record<string, any> = {}): string {
-    const status = result.content.includes('error') ? 'failed' : 'completed'
+    const status = typeof result?.content === 'string' && result.content.includes('error') ? 'failed' : 'completed'
     let summary = `[Tool ${toolCall.name} ${status}]`
     if (toolCall.name === 'create_story_outline') {
       const title = toolCall.arguments.title || 'Untitled'
@@ -287,9 +289,16 @@ Base tool available to every agent:
     } else if (toolCall.name === 'write_chapter') {
       try {
         const data = JSON.parse(result.content)
-        summary = `[Chapter written: ~${data.wordCount || 0} words]`
+        const progress = data.beatCount ? ` · beats ${data.beatEnd || 0}/${data.beatCount}` : ''
+        summary = `[Chapter written: ~${data.wordCount || 0} words${progress}]`
       } catch {
         summary = '[Chapter written successfully]'
+      }
+    } else if (toolCall.name === 'submit_chapter_source') {
+      try {
+        summary = `[Chapter source: ${JSON.parse(result.content).beats || 0} beats]`
+      } catch {
+        summary = '[Chapter source submitted]'
       }
     }
     return summary

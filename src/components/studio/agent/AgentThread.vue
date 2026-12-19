@@ -257,12 +257,6 @@ onMounted(scrollToBottom)
         <span v-if="isThinking && thinking" class="min-w-0 flex-1 truncate">{{ thinking }}</span>
       </div>
 
-      <AgentQuestionCard
-        v-if="props.pendingQuestion"
-        :question="props.pendingQuestion"
-        @answer="emit('answer', $event)"
-        @skip="emit('skipQuestion')"
-      />
     </div>
   </div>
 </template>

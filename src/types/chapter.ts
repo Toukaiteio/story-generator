@@ -48,6 +48,8 @@ export interface Chapter extends Timestamps {
   polishedContent: string
   status: ChapterStatus
   summary: string
+  /** Chapter source the prose was compiled from; see services/chapterSource. */
+  source?: string
   characterStateUpdates: Record<ID, string>
   /** Concept-scan bookkeeping: content length already analyzed and when. */
   conceptScanChars?: number

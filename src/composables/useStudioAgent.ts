@@ -88,8 +88,10 @@ const PROPOSAL_LABELS: Record<StudioProposal['kind'], string> = {
   replace_outline: 'Replace story outline',
   set_bible: 'Update story bible',
   create_chapter: 'Add chapter',
+  delete_chapter: 'Delete chapter',
   update_chapter_plan: 'Update chapter plan',
   set_chapter_content: 'Write chapter draft',
+  set_chapter_source: 'Update chapter source',
   edit_chapter_content: 'Edit chapter prose',
   create_element: 'Add story element',
   update_element: 'Update story element',
@@ -105,8 +107,10 @@ function proposalDetail(proposal: StudioProposal): string {
     case 'replace_outline': return proposal.outline
     case 'set_bible': return Object.entries(proposal).filter(([key]) => key !== 'kind').map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`).join('\n')
     case 'create_chapter': return `${proposal.title}\n${proposal.objective}`
+    case 'delete_chapter': return `Chapter ${proposal.chapterIndex}`
     case 'update_chapter_plan': return `Chapter ${proposal.chapterIndex}\n${[proposal.title, proposal.objective, proposal.conflict, proposal.endingHook].filter(Boolean).join('\n')}`
     case 'set_chapter_content': return proposal.content
+    case 'set_chapter_source': return proposal.source
     case 'edit_chapter_content': return proposal.edits.map(edit => edit.newText).join('\n\n')
     case 'create_element': return `${proposal.name} (${proposal.elementKind})\n${proposal.summary}`
     case 'update_element': {
@@ -173,6 +177,8 @@ function proposalBefore(proposal: StudioProposal, project: StoryProject | null):
     }
     case 'set_chapter_content':
       return chapterAt(project, proposal.chapterIndex)?.content ?? ''
+    case 'set_chapter_source':
+      return chapterAt(project, proposal.chapterIndex)?.source ?? ''
     case 'edit_chapter_content':
       return proposal.edits.map(edit => edit.oldText).join('\n\n')
     case 'save_writing_style':

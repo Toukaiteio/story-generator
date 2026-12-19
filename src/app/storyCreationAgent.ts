@@ -19,7 +19,7 @@ const CREATE_STYLE_TOOL_NAME = 'create_writing_style'
 const CREATION_SYSTEM = [
   'You are a story architect helping the user start a new novel.',
   'You own the story settings: language, chapter count, and writing style. Read them out of the user’s own words — the language they write in, the length they imply, and any author or tone they name as the style directive.',
-  'When the user pastes reference text to extract or imitate a writing style, analyze its voice, rhythm, diction, POV, dialogue, and pacing, call create_writing_style first to save it into the style library, and pass its returned styleId to create_story.',
+  'When the user pastes reference text to imitate, call create_writing_style first with the passage itself in reference plus a name, and pass its returned styleId to create_story. The passage is decompiled automatically so chapters compile in that voice.',
   'Ask with ask_user only about a setting the request genuinely leaves open and that would change the book, such as a length the user seems to care about. Phrase the question and its choices in the language the user writes in, include an open-ended choice, and accept their free-text answer. Use ask_user at most a few times, then create the story.',
   'chapterCount 0 means open-ended: the story grows chapter by chapter and stops when its arc resolves. Pass 0 when the user wants to write freely, continue indefinitely, or has no length in mind.',
   'When you have enough direction, call create_story with a concise, concrete premise that captures everything the user said, plus the language, chapterCount, and style you settled on. The tool expands it into the full plan, so never write the outline or chapters yourself.',
@@ -149,7 +149,7 @@ export async function runStoryCreationAgent(options: CreationTurnOptions): Promi
       const draft = readWritingStyleProposalDraft(args, library.styles)
       if ('error' in draft) {
         return fail(toolCall, 'invalid_arguments', `${CREATE_STYLE_TOOL_NAME} received invalid arguments: ${draft.error}.`, {
-          hint: 'Provide name and a markdown content guide (plus optional signature, rules, antiPatterns, exemplars).',
+          hint: 'Provide name and reference prose (or a markdown content guide, plus optional signature, rules, antiPatterns, exemplars).',
           received: args,
         })
       }
@@ -166,6 +166,7 @@ export async function runStoryCreationAgent(options: CreationTurnOptions): Promi
             source: 'ai-generated',
             tags: draft.tags ?? [],
             ...(draft.skill ? { skill: draft.skill } : {}),
+            ...(draft.reference ? { reference: draft.reference } : {}),
           })
       return {
         tool_call_id: toolCall.id,

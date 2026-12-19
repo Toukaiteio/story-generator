@@ -145,6 +145,7 @@ export function buildChaptersFromPlanEntries(
         endingHook: entry?.endingHook?.trim() || '',
       },
       content: preserveChapterState ? (prev?.content || '') : '',
+      ...(preserveChapterState && prev?.source ? { source: prev.source } : {}),
       proofreadingIssues: preserveChapterState ? (prev?.proofreadingIssues || []) : [],
       proofreadingIssuesStale: preserveChapterState ? Boolean(prev?.proofreadingIssuesStale) : false,
       contentVersions: preserveChapterState ? (prev?.contentVersions || []) : [],

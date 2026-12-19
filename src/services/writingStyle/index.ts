@@ -1,4 +1,4 @@
-import type { WritingStyle, WritingStyleSkill } from '@/types/writingStyle'
+import type { StyleReferenceSample, WritingStyle, WritingStyleSkill } from '@/types/writingStyle'
 import { createWritingStyle } from './storage'
 
 export class WritingStyleService {
@@ -9,6 +9,8 @@ export class WritingStyleService {
     source: 'manual' | 'ai-generated'
     tags: string[]
     skill?: WritingStyleSkill
+    reference?: string
+    samples?: StyleReferenceSample[]
   }): WritingStyle {
     return createWritingStyle(data)
   }

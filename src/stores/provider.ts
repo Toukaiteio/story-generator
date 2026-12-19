@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import type { AgentType } from '@/types/agent'
 import type { ModelConfig, ProviderConfig, ProviderModelRef, ProviderType } from '@/types/provider'
 import { writeJsonStorage } from '@/lib/storage'
+import { useUiStore } from './ui'
 import {
   createProviderIdFromName,
   decodeProviderModelRef,
@@ -32,6 +33,7 @@ import {
   mergeModelSets,
   mergeRefreshedModels,
   normalizeChapterMinWords,
+  normalizeChapterPipeline,
   normalizeIssueSeverityThreshold,
   normalizeInlineContextTokens,
   normalizeInlineMaxOutputTokens,
@@ -46,9 +48,9 @@ import {
   setManualContextToken,
   uniqueProviderId,
 } from './providerHelpers'
-import type { IssueSeverityThreshold } from './providerHelpers'
+import type { ChapterPipeline, IssueSeverityThreshold } from './providerHelpers'
 
-export type { IssueSeverityThreshold }
+export type { ChapterPipeline, IssueSeverityThreshold }
 
 export const useProviderStore = defineStore('provider', () => {
   const loaded = loadProviders()
@@ -390,28 +392,32 @@ export const useProviderStore = defineStore('provider', () => {
     return pickModelRefForRole(providers.value, role)
   }
 
+  function selectedChatModelRef(): ProviderModelRef | null {
+    try {
+      const ui = useUiStore()
+      const ref = decodeProviderModelRef(ui.vibeModelRef)
+      return isUsableChatModelRef(providers.value, ref) ? ref : null
+    } catch {
+      return null
+    }
+  }
+
   function getAvailableModelRefForRole(role: AgentType, preferred?: ProviderModelRef | null) {
     if (isUsableChatModelRef(providers.value, preferred ?? null)) {
       return preferred ?? null
     }
 
-    const binding = getAgentModelBinding(role)
-    if (isUsableChatModelRef(providers.value, binding)) {
-      return binding
-    }
+    const selected = selectedChatModelRef()
+    if (selected) return selected
 
     return getDefaultModelRefForRole(role)
   }
 
   function requireAgentModelRef(role: AgentType) {
-    const binding = getAgentModelBinding(role)
-    if (binding && !isUsableChatModelRef(providers.value, binding)) {
-      const fallback = getDefaultModelRefForRole(role)
-      if (fallback) return fallback
-      throw new Error(`Configured model for ${role} is unavailable or inactive: ${binding.providerId}/${binding.modelId}. Enable the provider, refresh the provider model list, or select another model.`)
-    }
+    const selected = selectedChatModelRef()
+    if (selected) return selected
 
-    const fallback = binding ?? getDefaultModelRefForRole(role)
+    const fallback = getDefaultModelRefForRole(role)
     if (!fallback) {
       throw new Error(`No model available for ${role}. Please configure a provider first.`)
     }
@@ -527,6 +533,13 @@ export const useProviderStore = defineStore('provider', () => {
     }
   }
 
+  function setChapterPipeline(pipeline: ChapterPipeline) {
+    toolWorkflowSettings.value = {
+      ...toolWorkflowSettings.value,
+      chapterPipeline: normalizeChapterPipeline(pipeline),
+    }
+  }
+
   ensureAgentModelBindings()
   ensureEmbeddingModelBinding()
   applyModelContextOverrides()
@@ -577,5 +590,6 @@ export const useProviderStore = defineStore('provider', () => {
     setInlineMaxOutputTokens,
     setInlineContextTokens,
     setChapterMinWords,
+    setChapterPipeline,
   }
 })
