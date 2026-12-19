@@ -98,4 +98,57 @@ describe('vibeChatStorage', () => {
       C: 6,
     })
   })
+
+  it('prevents fallback and guarded updates from overwriting auto or manual titles', async () => {
+    const entry = await createVibeConversationHistoryEntry('p1', undefined, 'studio-agent', {
+      category: 'agent',
+      event: 'chat',
+      topic: 'Initial fallback',
+      topicSource: 'fallback',
+    })
+
+    const autoUpdated = await updateVibeConversationHistoryEntry(
+      'p1',
+      undefined,
+      'studio-agent',
+      entry.id,
+      { topic: '百合故事框架', topicSource: 'auto' },
+      { onlyIfSourceIn: ['fallback', undefined] },
+    )
+    expect(autoUpdated?.topic).toBe('百合故事框架')
+    expect(autoUpdated?.topicSource).toBe('auto')
+
+    const fallbackAttempt = await updateVibeConversationHistoryEntry(
+      'p1',
+      undefined,
+      'studio-agent',
+      entry.id,
+      { topic: 'Overwritten fallback', topicSource: 'fallback', messageCount: 4 },
+    )
+    expect(fallbackAttempt?.topic).toBe('百合故事框架')
+    expect(fallbackAttempt?.topicSource).toBe('auto')
+    expect(fallbackAttempt?.messageCount).toBe(4)
+
+    await updateVibeConversationHistoryEntry(
+      'p1',
+      undefined,
+      'studio-agent',
+      entry.id,
+      { topic: '手动标题', topicSource: 'manual' },
+    )
+
+    const blockedAuto = await updateVibeConversationHistoryEntry(
+      'p1',
+      undefined,
+      'studio-agent',
+      entry.id,
+      { topic: 'Late auto title', topicSource: 'auto' },
+      { onlyIfSourceIn: ['fallback', undefined] },
+    )
+    expect(blockedAuto).toBeNull()
+
+    const [stored] = await listVibeConversationHistory('p1', undefined, 'studio-agent')
+    expect(stored.topic).toBe('手动标题')
+    expect(stored.topicSource).toBe('manual')
+  })
 })

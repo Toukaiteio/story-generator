@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
   creationTurn: null as null | ((options: any) => Promise<any>),
   saveConversation: vi.fn(async (_key: string, _messages: any[]) => true),
   renameSession: vi.fn(async () => undefined),
-  listHistory: vi.fn(async () => [{
+  renameSessionFor: vi.fn(async () => true),
+  generateTitle: vi.fn(async (_options: any) => ''),
+  listHistory: vi.fn(async (): Promise<any[]> => [{
     id: 'session-1',
     scopeKey: 'studio-agent',
     storageKey: 'studio-agent.__session__.session-1',
@@ -97,6 +99,7 @@ vi.mock('@/app', async () => {
           createSession: mocks.createSession,
           createSessionFor: mocks.createSession,
           renameSession: mocks.renameSession,
+          renameSessionFor: mocks.renameSessionFor,
           deleteSession: mocks.deleteCreationSession,
           deleteSessionFor: mocks.deleteCreationSession,
           adoptSession: mocks.adoptSession,
@@ -109,10 +112,13 @@ vi.mock('@/app', async () => {
           createSession: mocks.createSession,
           createSessionFor: mocks.createSession,
           renameSession: mocks.renameSession,
+          renameSessionFor: mocks.renameSessionFor,
           deleteSession: mocks.deleteSession,
           deleteSessionFor: mocks.deleteSession,
           adoptSession: mocks.adoptSession,
         },
+    deriveFallbackSessionTitle: (raw: string) => raw.replace(/\s+/g, ' ').trim(),
+    generateAgentSessionTitle: (options: any) => mocks.generateTitle(options),
     runStoryCreationAgent: (options: any) => mocks.creationTurn!(options),
     runStudioAgentTurn: (options: any) => mocks.turn!(options),
     decodeProviderModelRef: () => null,
@@ -146,6 +152,10 @@ describe('useStudioAgent', () => {
     resetStudioAgentState()
     mocks.saveConversation.mockClear()
     mocks.renameSession.mockClear()
+    mocks.renameSessionFor.mockReset()
+    mocks.renameSessionFor.mockResolvedValue(true)
+    mocks.generateTitle.mockReset()
+    mocks.generateTitle.mockResolvedValue('')
     mocks.listHistory.mockReset()
     mocks.listHistory.mockResolvedValue([{
       id: 'session-1',
@@ -464,6 +474,7 @@ describe('useStudioAgent', () => {
         expect.objectContaining({ role: 'user', content: 'Write a cozy slice of life' }),
         expect.objectContaining({ role: 'assistant', content: 'Created Rainy Night.' }),
       ]),
+      'fallback',
     )
     expect(mocks.projectStore?.activeProject?.id).toBe('project-new')
     expect(agent.activeSessionId.value).toBe('adopted-1')
@@ -513,6 +524,7 @@ describe('useStudioAgent', () => {
       expect.arrayContaining([
         expect.objectContaining({ role: 'user', content: 'Create yuri novel' }),
       ]),
+      undefined,
     )
     expect(mocks.deleteCreationSession).toHaveBeenCalledWith('legacy-1')
 
@@ -666,6 +678,10 @@ describe('useStudioAgent', () => {
     await flush()
     mocks.saveConversation.mockClear()
     mocks.renameSession.mockClear()
+    mocks.renameSessionFor.mockReset()
+    mocks.renameSessionFor.mockResolvedValue(true)
+    mocks.generateTitle.mockReset()
+    mocks.generateTitle.mockResolvedValue('')
 
     agent.draft.value = 'Run a long task'
     const turn = agent.send()
@@ -714,6 +730,82 @@ describe('useStudioAgent', () => {
       { role: 'assistant', content: 'Round one note.\n\nRound two final.' },
     ])
 
+    scope.stop()
+  })
+
+  it('generates a semantic session title once after the first reply and protects it on later saves', async () => {
+    mocks.generateTitle.mockResolvedValueOnce('百合故事框架')
+    mocks.turn = async () => ({ content: '已为你整理出双女主关系与三幕结构。', messages: [] })
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    agent.draft.value = '帮我新建一个百合故事，先只确定大致的框架'
+    await agent.send()
+    await flush()
+
+    expect(mocks.generateTitle).toHaveBeenCalledTimes(1)
+    expect(mocks.generateTitle).toHaveBeenCalledWith(expect.objectContaining({
+      userPrompt: '帮我新建一个百合故事，先只确定大致的框架',
+      assistantReply: '已为你整理出双女主关系与三幕结构。',
+      projectName: 'Test',
+    }))
+    expect(mocks.renameSessionFor).toHaveBeenCalledWith(
+      'project-1',
+      '',
+      'session-1',
+      '百合故事框架',
+      expect.objectContaining({
+        topicSource: 'auto',
+        onlyIfSourceIn: ['fallback', undefined],
+      }),
+    )
+    expect(agent.sessions.value[0]).toMatchObject({
+      topic: '百合故事框架',
+      topicSource: 'auto',
+    })
+
+    // Second turn must not regenerate or overwrite the auto title with a fallback.
+    mocks.renameSession.mockClear()
+    mocks.listHistory.mockResolvedValueOnce([{
+      id: 'session-1',
+      scopeKey: 'studio-agent',
+      storageKey: 'studio-agent.__session__.session-1',
+      category: 'agent',
+      event: 'chat',
+      topic: '百合故事框架',
+      topicSource: 'auto',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      messageCount: 2,
+    }])
+    agent.draft.value = '继续细化第一章'
+    await agent.send()
+    await flush()
+
+    expect(mocks.generateTitle).toHaveBeenCalledTimes(1)
+    const lastRename = mocks.renameSession.mock.calls[mocks.renameSession.mock.calls.length - 1] as unknown as [string, string | undefined, number | undefined, string | undefined]
+    expect(lastRename[1]).toBeUndefined()
+    expect(lastRename[3]).toBeUndefined()
+
+    scope.stop()
+  })
+
+  it('does not generate a title when the first turn fails', async () => {
+    mocks.turn = async () => {
+      throw new Error('provider down')
+    }
+
+    const scope = effectScope()
+    const agent = scope.run(() => useStudioAgent())!
+    await flush()
+
+    agent.draft.value = 'Check story status'
+    await agent.send()
+    await flush()
+
+    expect(mocks.generateTitle).not.toHaveBeenCalled()
     scope.stop()
   })
 })

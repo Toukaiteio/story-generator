@@ -12,6 +12,8 @@ import type { StoryProject } from '@/types/project'
 import {
   applyStudioProposal,
   decodeProviderModelRef,
+  deriveFallbackSessionTitle,
+  generateAgentSessionTitle,
   runStoryCreationAgent,
   runStudioAgentTurn,
   toChatMessages,
@@ -20,6 +22,7 @@ import {
   type AgentTodoItem,
   type StudioAgentQuestion,
   type StudioProposalDecision,
+  type VibeConversationTopicSource,
 } from '@/app'
 import { useStoryProject, useWorkspaceUi } from '@/app'
 import { useToast } from '@/composables/useToast'
@@ -307,6 +310,7 @@ let projectWatcherBound = false
 let legacyCreationMigrated = false
 let checkpointTimer: ReturnType<typeof setTimeout> | null = null
 let saveChain: Promise<void> = Promise.resolve()
+const titleRequestsInFlight = new Set<string>()
 
 function clearCheckpointTimer() {
   if (checkpointTimer !== null) {
@@ -344,6 +348,7 @@ export function resetStudioAgentState() {
   projectWatcherBound = false
   legacyCreationMigrated = false
   saveChain = Promise.resolve()
+  titleRequestsInFlight.clear()
 }
 
 export function useStudioAgent() {
@@ -456,6 +461,7 @@ export function useStudioAgent() {
           target.directoryPath,
           entry.topic || target.name,
           stored,
+          entry.topicSource,
         )
         await creationConversations.deleteSession(entry.id).catch(() => false)
       }
@@ -591,7 +597,13 @@ export function useStudioAgent() {
       if (!entry) return
       const stored = serializeMessages(options)
       await store.saveConversation(entry.storageKey, stored)
-      await store.renameSession(entry.id, deriveTopic(messages.value), stored.length)
+      const shouldWriteFallback = !entry.topic || entry.topicSource === 'fallback'
+      await store.renameSession(
+        entry.id,
+        shouldWriteFallback ? deriveTopic(messages.value) : undefined,
+        stored.length,
+        shouldWriteFallback ? 'fallback' : undefined,
+      )
       sessions.value = await store.listHistory()
       syncActiveBucket()
     })
@@ -615,7 +627,109 @@ export function useStudioAgent() {
 
   function deriveTopic(list: AgentMessage[]): string {
     const first = list.find(message => message.role === 'user')
-    return first ? first.content.replace(/\s+/g, ' ').slice(0, 72) : ''
+    return first ? deriveFallbackSessionTitle(first.content) : ''
+  }
+
+  function applyTopicToList(
+    list: VibeConversationHistoryEntry[],
+    sessionId: string,
+    topic: string,
+    topicSource: VibeConversationTopicSource,
+  ): VibeConversationHistoryEntry[] {
+    let changed = false
+    const next = list.map(item => {
+      if (item.id !== sessionId) return item
+      if (item.topicSource && item.topicSource !== 'fallback') return item
+      changed = true
+      return { ...item, topic, topicSource }
+    })
+    return changed ? next : list
+  }
+
+  function applyGeneratedTopic(
+    target: { isGlobal: boolean; projectId: string; sessionId: string },
+    topic: string,
+  ) {
+    if (target.isGlobal) {
+      creationSessions.value = applyTopicToList(creationSessions.value, target.sessionId, topic, 'auto')
+      if (!project.value) sessions.value = applyTopicToList(sessions.value, target.sessionId, topic, 'auto')
+      return
+    }
+    const existing = sessionsByProject.value[target.projectId]
+    if (existing) {
+      sessionsByProject.value = {
+        ...sessionsByProject.value,
+        [target.projectId]: applyTopicToList(existing, target.sessionId, topic, 'auto'),
+      }
+    }
+    if (project.value?.id === target.projectId) {
+      sessions.value = applyTopicToList(sessions.value, target.sessionId, topic, 'auto')
+    }
+  }
+
+  function scheduleSessionTitleGeneration(params: {
+    targetProject: StoryProject | null
+    sessionId: string | null
+    userPrompt: string
+    assistantReply: string
+    modelRefValue: string
+  }) {
+    const { targetProject, sessionId, userPrompt, assistantReply, modelRefValue } = params
+    if (!sessionId || !userPrompt.trim()) return
+    const reply = assistantReply.trim()
+    if (!reply || reply === '(no response)') return
+    const userTurns = messages.value.filter(message => message.role === 'user').length
+    if (userTurns !== 1) return
+
+    const isGlobal = !targetProject
+    const projectId = targetProject?.id ?? ''
+    const directoryPath = targetProject?.directoryPath
+    const bucket = isGlobal
+      ? creationSessions.value
+      : (sessionsByProject.value[projectId] ?? (project.value?.id === projectId ? sessions.value : []))
+    const entry = bucket.find(item => item.id === sessionId)
+      ?? (activeSessionId.value === sessionId ? sessions.value.find(item => item.id === sessionId) : undefined)
+    if (entry?.topic && entry.topicSource !== 'fallback') return
+
+    const requestKey = `${isGlobal ? '__global__' : projectId}::${sessionId}`
+    if (titleRequestsInFlight.has(requestKey)) return
+    titleRequestsInFlight.add(requestKey)
+
+    const targetStore = isGlobal ? creationConversations : conversations
+    const targetUpdatedAt = entry?.updatedAt
+    const language = targetProject?.language || fallbackLanguage
+    const modelRef = decodeProviderModelRef(modelRefValue)
+
+    void generateAgentSessionTitle({
+      userPrompt,
+      assistantReply: reply,
+      projectName: targetProject?.name,
+      language,
+      modelRef,
+    })
+      .then(async title => {
+        if (!title) return
+        let updated = false
+        if (targetStore.renameSessionFor) {
+          updated = await targetStore.renameSessionFor(projectId, directoryPath, sessionId, title, {
+            topicSource: 'auto',
+            onlyIfSourceIn: ['fallback', undefined],
+            updatedAt: targetUpdatedAt,
+          })
+        } else if (activeSessionId.value === sessionId && (project.value?.id ?? '') === projectId) {
+          await targetStore.renameSession(sessionId, title, undefined, 'auto')
+          updated = true
+        }
+        if (updated) {
+          applyGeneratedTopic({ isGlobal, projectId, sessionId }, title)
+        }
+      })
+      .catch(() => {
+        // Keep the fallback title when background title generation fails.
+      })
+      .finally(() => {
+        titleRequestsInFlight.delete(requestKey)
+      })
   }
 
   async function selectSession(id: string) {
@@ -955,6 +1069,8 @@ export function useStudioAgent() {
 
     let resultReasoning = ''
     let createdProject: StoryProject | null = null
+    let turnSucceeded = false
+    const modelRefValue = ui.vibeModelRef
     try {
       if (currentProject) {
         const result = await runStudioAgentTurn({
@@ -992,6 +1108,7 @@ export function useStudioAgent() {
           .map(message => message.reasoning_content ?? '')
           .filter(Boolean)
           .join('\n')
+        turnSucceeded = true
       } else {
         const result = await runStoryCreationAgent({
           prompt,
@@ -1017,6 +1134,7 @@ export function useStudioAgent() {
         assistant.content = result.content.trim() || streaming.value.trim() || tr('Your story is ready.')
         appendTrailingResultContent(assistant, result.content)
         createdProject = result.project
+        turnSucceeded = true
       }
     } catch (error: any) {
       if (error?.name === 'AbortError' && assistant.todoItems?.some(item => item.status === 'in_progress')) {
@@ -1045,7 +1163,14 @@ export function useStudioAgent() {
       resetRunState()
 
       if (createdProject) {
-        const topic = deriveTopic(messages.value) || createdProject.name
+        const existingCreationEntry = sessions.value.find(item => item.id === activeSessionId.value)
+        const hasLockedCreationTitle = Boolean(existingCreationEntry?.topic && existingCreationEntry.topicSource !== 'fallback')
+        const topic = hasLockedCreationTitle
+          ? existingCreationEntry!.topic
+          : (deriveTopic(messages.value) || createdProject.name)
+        const topicSource: VibeConversationTopicSource = hasLockedCreationTitle
+          ? (existingCreationEntry!.topicSource ?? 'auto')
+          : 'fallback'
         let adoptedId: string | null = null
         try {
           const adopted = await conversations.adoptSession(
@@ -1053,6 +1178,7 @@ export function useStudioAgent() {
             createdProject.directoryPath,
             topic,
             serializeMessages(),
+            topicSource,
           )
           adoptedId = adopted.id
           if (activeSessionId.value) {
@@ -1067,10 +1193,28 @@ export function useStudioAgent() {
         sessions.value = await conversations.listHistory().catch(() => [])
         syncActiveBucket()
         void loadAllProjectSessions()
+        if (turnSucceeded && adoptedId && !hasLockedCreationTitle) {
+          scheduleSessionTitleGeneration({
+            targetProject: createdProject,
+            sessionId: adoptedId,
+            userPrompt: prompt,
+            assistantReply: assistant.content,
+            modelRefValue,
+          })
+        }
         toast.success(tr('Story created'))
         onCreated?.(createdProject.id)
       } else {
         await saveActive()
+        if (turnSucceeded) {
+          scheduleSessionTitleGeneration({
+            targetProject: currentProject,
+            sessionId: activeSessionId.value,
+            userPrompt: prompt,
+            assistantReply: assistant.content,
+            modelRefValue,
+          })
+        }
       }
     }
   }

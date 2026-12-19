@@ -5,7 +5,14 @@ import {
   GLOBAL_CHAT_PROJECT_ID,
   type StoredVibeChatMessage,
   type VibeConversationHistoryEntry,
+  type VibeConversationTopicSource,
 } from '@/services/vibeChatStorage'
+import {
+  cleanGeneratedSessionTitle,
+  deriveFallbackSessionTitle,
+  generateSessionTitle,
+  type SessionTitleInput,
+} from '@/services/agent/sessionTitle'
 import type { StoryProject } from '@/types/project'
 import type { Chapter } from '@/types/chapter'
 import { runAgentLoop, type LoopCallbacks } from '@/services/agent/loop'
@@ -30,6 +37,8 @@ import { resolveModel } from './modelResolver'
 
 export { applyStudioProposal } from './studioProposalApply'
 export { parseToolFeedback } from '@/services/agent/toolFeedback'
+export { cleanGeneratedSessionTitle, deriveFallbackSessionTitle }
+export type { VibeConversationTopicSource }
 export type { ParsedToolFeedback } from '@/services/agent/toolFeedback'
 export type { AgentTodoItem } from '@/services/agent/todolist'
 
@@ -492,6 +501,31 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
   return { content, messages: result.messages, ...(todoItems ? { todoItems } : {}) }
 }
 
+export interface AgentSessionTitleOptions extends SessionTitleInput {
+  modelRef?: ProviderModelRef | null
+  signal?: AbortSignal
+}
+
+/**
+ * Generates a short semantic title for a conversation using the active agent model.
+ * Fails softly to '' when no provider is configured or the request fails.
+ */
+export async function generateAgentSessionTitle(options: AgentSessionTitleOptions): Promise<string> {
+  try {
+    const { modelRef } = resolveModel('studioAgent', options.modelRef)
+    return await generateSessionTitle({
+      userPrompt: options.userPrompt,
+      assistantReply: options.assistantReply,
+      projectName: options.projectName,
+      language: options.language,
+      modelRef,
+      signal: options.signal,
+    })
+  } catch {
+    return ''
+  }
+}
+
 export interface AgentConversationPorts {
   loadConversation: (key: string) => Promise<StoredVibeChatMessage[]>
   saveConversation: (key: string, messages: StoredVibeChatMessage[]) => Promise<boolean>
@@ -499,7 +533,23 @@ export interface AgentConversationPorts {
   listHistoryFor: (projectId: string, directoryPath?: string) => Promise<VibeConversationHistoryEntry[]>
   createSession: (topic?: string) => Promise<VibeConversationHistoryEntry>
   createSessionFor: (projectId: string, directoryPath?: string, topic?: string) => Promise<VibeConversationHistoryEntry>
-  renameSession: (id: string, topic: string, messageCount?: number) => Promise<void>
+  renameSession: (
+    id: string,
+    topic?: string,
+    messageCount?: number,
+    topicSource?: VibeConversationTopicSource,
+  ) => Promise<void>
+  renameSessionFor?: (
+    projectId: string,
+    directoryPath: string | undefined,
+    id: string,
+    topic: string,
+    options?: {
+      topicSource?: VibeConversationTopicSource
+      onlyIfSourceIn?: Array<VibeConversationTopicSource | undefined>
+      updatedAt?: string
+    },
+  ) => Promise<boolean>
   deleteSession: (id: string) => Promise<boolean>
   deleteSessionFor: (projectId: string, directoryPath: string | undefined, id: string) => Promise<boolean>
   adoptSession: (
@@ -507,6 +557,7 @@ export interface AgentConversationPorts {
     directoryPath: string | undefined,
     topic: string,
     messages: StoredVibeChatMessage[],
+    topicSource?: VibeConversationTopicSource,
   ) => Promise<VibeConversationHistoryEntry>
 }
 
@@ -572,13 +623,32 @@ export function useAgentConversations(options: {
         topic,
       })
     },
-    renameSession: async (id, topic, messageCount) => {
+    renameSession: async (id, topic, messageCount, topicSource) => {
       const s = scope()
       const { updateVibeConversationHistoryEntry } = await import('./vibe')
       await updateVibeConversationHistoryEntry(s.projectId, s.directoryPath, s.scopeKey, id, {
-        topic,
+        ...(topic === undefined ? {} : { topic }),
+        ...(topicSource === undefined ? {} : { topicSource }),
         ...(messageCount === undefined ? {} : { messageCount }),
       })
+    },
+    renameSessionFor: async (projectId, directoryPath, id, topic, renameOptions) => {
+      const targetProjectId = options.global ? GLOBAL_CHAT_PROJECT_ID : projectId
+      if (!targetProjectId || !id) return false
+      const { updateVibeConversationHistoryEntry } = await import('./vibe')
+      const updated = await updateVibeConversationHistoryEntry(
+        targetProjectId,
+        options.global ? undefined : directoryPath,
+        scopeKey,
+        id,
+        {
+          topic,
+          ...(renameOptions?.topicSource ? { topicSource: renameOptions.topicSource } : {}),
+          ...(renameOptions?.updatedAt ? { updatedAt: renameOptions.updatedAt } : {}),
+        },
+        renameOptions?.onlyIfSourceIn ? { onlyIfSourceIn: renameOptions.onlyIfSourceIn } : undefined,
+      )
+      return Boolean(updated)
     },
     deleteSession: async id => {
       const s = scope()
@@ -589,7 +659,7 @@ export function useAgentConversations(options: {
       const { removeVibeConversationHistoryEntry } = await import('./vibe')
       return removeVibeConversationHistoryEntry(projectId, directoryPath, scopeKey, id)
     },
-    adoptSession: async (targetProjectId, targetDirectoryPath, topic, messages) => {
+    adoptSession: async (targetProjectId, targetDirectoryPath, topic, messages, topicSource) => {
       const {
         createVibeConversationHistoryEntry,
         saveVibeConversation,
@@ -599,10 +669,12 @@ export function useAgentConversations(options: {
         category: 'agent',
         event: 'chat',
         topic,
+        topicSource,
       })
       await saveVibeConversation(targetProjectId, targetDirectoryPath, entry.storageKey, messages)
       await updateVibeConversationHistoryEntry(targetProjectId, targetDirectoryPath, AGENT_SCOPE_KEY, entry.id, {
         topic,
+        ...(topicSource ? { topicSource } : {}),
         messageCount: messages.length,
       })
       return entry

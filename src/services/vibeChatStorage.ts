@@ -6,6 +6,9 @@ import {
 } from '@/lib/storageManager'
 import type { ToolCallStatusItem } from '@/components/ui/ToolCallStatus.vue'
 import type { AgentTodoItem } from '@/services/agent/todolist'
+import { deriveFallbackSessionTitle, type SessionTitleSource } from '@/services/agent/sessionTitle'
+
+export type VibeConversationTopicSource = SessionTitleSource
 
 export interface StoredVibeChatMessageBlock {
   id: string
@@ -63,6 +66,7 @@ export interface VibeConversationHistoryEntry {
   category: string
   event: string
   topic: string
+  topicSource?: VibeConversationTopicSource
   createdAt: string
   updatedAt: string
   messageCount: number
@@ -198,10 +202,15 @@ function createConversationId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
+function normalizeTopicSource(raw: unknown): VibeConversationTopicSource | undefined {
+  return raw === 'fallback' || raw === 'auto' || raw === 'manual' ? raw : undefined
+}
+
 function normalizeHistoryEntry(raw: any, scopeKey: string): VibeConversationHistoryEntry {
   const id = String(raw?.id || createConversationId())
   const createdAt = typeof raw?.createdAt === 'string' ? raw.createdAt : new Date().toISOString()
   const updatedAt = typeof raw?.updatedAt === 'string' ? raw.updatedAt : createdAt
+  const topicSource = normalizeTopicSource(raw?.topicSource)
   return {
     id,
     scopeKey,
@@ -211,6 +220,7 @@ function normalizeHistoryEntry(raw: any, scopeKey: string): VibeConversationHist
     category: String(raw?.category || ''),
     event: String(raw?.event || ''),
     topic: String(raw?.topic || '').trim(),
+    ...(topicSource ? { topicSource } : {}),
     createdAt,
     updatedAt,
     messageCount: Number.isFinite(Number(raw?.messageCount)) ? Math.max(0, Number(raw.messageCount)) : 0,
@@ -374,11 +384,13 @@ export async function createVibeConversationHistoryEntry(
     category: string
     event: string
     topic?: string
+    topicSource?: VibeConversationTopicSource
   }
 ) {
   return withHistoryLock(projectId, scopeKey, async () => {
     const entries = await listVibeConversationHistory(projectId, directoryPath, scopeKey)
     const now = new Date().toISOString()
+    const topicSource = normalizeTopicSource(metadata.topicSource)
     const entry: VibeConversationHistoryEntry = {
       id: createConversationId(),
       scopeKey,
@@ -386,6 +398,7 @@ export async function createVibeConversationHistoryEntry(
       category: metadata.category,
       event: metadata.event,
       topic: (metadata.topic || '').trim(),
+      ...(topicSource ? { topicSource } : {}),
       createdAt: now,
       updatedAt: now,
       messageCount: 0,
@@ -427,6 +440,7 @@ export async function ensureVibeConversationHistory(
       messageCount: Array.isArray(legacy.messages) ? legacy.messages.length : 0,
       updatedAt: legacy.updatedAt || new Date().toISOString(),
       topic: metadata.topic || inferTopicFromMessages(legacy.messages),
+      topicSource: metadata.topic ? undefined : 'fallback',
     })
   }
   return listVibeConversationHistory(projectId, directoryPath, scopeKey)
@@ -436,7 +450,7 @@ function inferTopicFromMessages(messages: StoredVibeChatMessage[] | undefined) {
   if (!Array.isArray(messages)) return ''
   const firstUserMessage = messages.find(item => item.role === 'user' && item.content.trim())
   if (!firstUserMessage) return ''
-  return firstUserMessage.content.replace(/\s+/g, ' ').slice(0, 72)
+  return deriveFallbackSessionTitle(firstUserMessage.content)
 }
 
 export async function updateVibeConversationHistoryEntry(
@@ -444,7 +458,8 @@ export async function updateVibeConversationHistoryEntry(
   directoryPath: string | undefined,
   scopeKey: string,
   conversationId: string,
-  patch: Partial<Pick<VibeConversationHistoryEntry, 'topic' | 'updatedAt' | 'messageCount' | 'category' | 'event'>>
+  patch: Partial<Pick<VibeConversationHistoryEntry, 'topic' | 'topicSource' | 'updatedAt' | 'messageCount' | 'category' | 'event'>>,
+  options?: { onlyIfSourceIn?: Array<VibeConversationTopicSource | undefined> }
 ) {
   return withHistoryLock(projectId, scopeKey, async () => {
     const indexPayload = await readHistoryIndexPayload(projectId, directoryPath, scopeKey)
@@ -452,7 +467,19 @@ export async function updateVibeConversationHistoryEntry(
     const entry = index.entries.find(item => item.id === conversationId)
     if (!entry) return null
 
-    if (typeof patch.topic === 'string') entry.topic = patch.topic.trim()
+    if (options?.onlyIfSourceIn && !options.onlyIfSourceIn.includes(entry.topicSource)) {
+      return null
+    }
+
+    const canUpdateTopic = typeof patch.topic === 'string' && !(
+      patch.topicSource === 'fallback'
+      && Boolean(entry.topic)
+      && entry.topicSource !== 'fallback'
+    )
+    if (canUpdateTopic) {
+      entry.topic = patch.topic!.trim()
+      if (patch.topicSource) entry.topicSource = patch.topicSource
+    }
     if (typeof patch.category === 'string') entry.category = patch.category
     if (typeof patch.event === 'string') entry.event = patch.event
     if (Number.isFinite(Number(patch.messageCount))) entry.messageCount = Math.max(0, Number(patch.messageCount))
