@@ -262,7 +262,7 @@ export async function runStoryCreationAgent(options: CreationTurnOptions): Promi
     tools: [getAskUserTool(), createStyleTool(), createStoryTool(savedStyles)],
     executeTool,
     maxRounds: 8,
-    maxTokens: modelMaxTokens ?? 8192,
+    maxTokens: modelMaxTokens ?? 64000,
     signal: options.signal,
     language: options.language,
   }, callbacks)

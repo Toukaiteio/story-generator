@@ -53,7 +53,7 @@ export async function extractElementProposals(
       analysis,
     ].join('\n\n'),
     temperature: 0.2,
-    maxTokens: 8192,
+    maxTokens: 64000,
     signal,
   })
 

@@ -96,6 +96,7 @@ function normalizeChapter(raw: any, fallbackIndex: number, usedIds: Set<string>)
     content,
     proofreadingIssues: Array.isArray(raw?.proofreadingIssues) ? raw.proofreadingIssues : [],
     proofreadingIssuesStale: Boolean(raw?.proofreadingIssuesStale),
+    ...(Array.isArray(raw?.annotations) ? { annotations: raw.annotations } : {}),
     contentVersions: Array.isArray(raw?.contentVersions) ? raw.contentVersions : [],
     polishedContent,
     status,

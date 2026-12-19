@@ -56,6 +56,7 @@ export interface InlineAgentTurnRequest {
   contextTokens: number | null
   signal?: AbortSignal
   onToken?: (token: string) => void
+  onReasoningToken?: (token: string) => void
 }
 
 export interface InlineAgentTurnResult {
@@ -357,7 +358,7 @@ export async function runInlineAgentTurn(request: InlineAgentTurnRequest): Promi
       maxRounds: TURN_MAX_ROUNDS,
       signal: request.signal,
     },
-    { onToken: request.onToken },
+    { onToken: request.onToken, onReasoningToken: request.onReasoningToken },
   )
 
   // Adopt the post-compaction transcript so tool results survive into the

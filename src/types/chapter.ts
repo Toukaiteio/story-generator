@@ -27,6 +27,14 @@ export interface ChapterContentVersion {
   createdAt: string
 }
 
+export interface ChapterAnnotation {
+  id: ID
+  excerpt: string
+  note: string
+  author?: 'agent' | 'user'
+  createdAt: string
+}
+
 export interface Chapter extends Timestamps {
   id: ID
   index: number
@@ -35,6 +43,7 @@ export interface Chapter extends Timestamps {
   content: string
   proofreadingIssues: ChapterAuditIssue[]
   proofreadingIssuesStale?: boolean
+  annotations?: ChapterAnnotation[]
   contentVersions: ChapterContentVersion[]
   polishedContent: string
   status: ChapterStatus

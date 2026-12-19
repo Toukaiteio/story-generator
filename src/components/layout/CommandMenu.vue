@@ -68,7 +68,6 @@ const commands = computed<Command[]>(() => {
     { id: 'focus', label: 'Focus writing', hint: translatePhrase('View'), icon: Focus, run: () => command('view:focus') },
     { id: 'story', label: 'Story bible', hint: translatePhrase('View'), icon: BookOpen, run: () => command('view:story') },
     { id: 'elements', label: 'Elements', hint: translatePhrase('View'), icon: Shapes, run: () => command('view:elements') },
-    { id: 'batch-chapters', label: 'Batch chapters', hint: translatePhrase('Action'), icon: Layers, run: () => command('batch-chapters') },
     { id: 'plan-next', label: 'Plan next chapter', hint: translatePhrase('Action'), icon: Sparkles, run: () => command('plan-next') },
     { id: 'proofread', label: 'Proofread current chapter', hint: translatePhrase('Action'), icon: Search, run: () => command('proofread') },
     { id: 'polish', label: 'Polish current chapter', hint: translatePhrase('Action'), icon: Wand2, run: () => command('polish') },

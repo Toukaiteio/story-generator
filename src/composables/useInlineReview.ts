@@ -44,6 +44,7 @@ export function useInlineReview(options: {
   const range = ref<InlineReviewRange>({ start: 0, end: 0 })
   const generating = ref(false)
   const streamingPreview = ref('')
+  const streamingReasoning = ref('')
   const error = ref('')
   const anchor = ref<{ top: number; bottom: number; left: number; right: number } | null>(null)
   const input = ref<HTMLTextAreaElement | null>(null)
@@ -122,6 +123,7 @@ export function useInlineReview(options: {
     if (generating.value) options.onAbort?.()
     open.value = false
     streamingPreview.value = ''
+    streamingReasoning.value = ''
     error.value = ''
     generating.value = false
   }
@@ -130,9 +132,19 @@ export function useInlineReview(options: {
     streamingPreview.value += token
   }
 
+  function appendReasoningToken(token: string) {
+    streamingReasoning.value += token
+  }
+
+  function resetStream() {
+    streamingPreview.value = ''
+    streamingReasoning.value = ''
+  }
+
   function fail(message: string) {
     generating.value = false
     streamingPreview.value = ''
+    streamingReasoning.value = ''
     error.value = message || 'Inline rewrite failed'
     open.value = true
     void nextTick(() => input.value?.focus())
@@ -141,6 +153,7 @@ export function useInlineReview(options: {
   function finish() {
     generating.value = false
     streamingPreview.value = ''
+    streamingReasoning.value = ''
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -188,12 +201,15 @@ export function useInlineReview(options: {
     target,
     generating,
     streamingPreview,
+    streamingReasoning,
     error,
     anchor,
     input,
     openBox,
     close,
     appendStreamToken,
+    appendReasoningToken,
+    resetStream,
     fail,
     finish,
     submit,

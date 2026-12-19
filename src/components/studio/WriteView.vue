@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  AlignLeft,
   Eye,
   Focus,
-  Layers,
-  MessageSquare,
-  Pause,
+  MessageSquareText,
   PenLine,
   Play,
   Plus,
@@ -23,6 +20,7 @@ import EnhancedEditor from './EnhancedEditor.vue'
 import StudioViewHeader from './StudioViewHeader.vue'
 import ElementMarkPopover from './ElementMarkPopover.vue'
 import ProofreadingReview from './ProofreadingReview.vue'
+import ChapterAnnotationsPanel from './ChapterAnnotationsPanel.vue'
 import ContextCapsules from './ContextCapsules.vue'
 import ElementProposalList from './ElementProposalList.vue'
 import {
@@ -53,7 +51,6 @@ const props = defineProps<{ chapterId: string | null }>()
 const emit = defineEmits<{
   openElement: [elementId: string]
   switchView: [view: StudioView]
-  openBatch: []
 }>()
 
 const tr = translatePhrase
@@ -82,6 +79,8 @@ const {
   working,
   humanizing,
   streaming,
+  continueText,
+  continueReasoning,
   recapText,
   askOpen,
   askDraft,
@@ -94,9 +93,6 @@ const {
   runContinue,
   stopContinue,
   runHumanizeSelection,
-  runHumanizeChapter,
-  runRecap,
-  runProofread,
   polishAll,
   applyIssueFix,
   ignoreIssue,
@@ -180,13 +176,6 @@ const headerActions = computed<DropdownItem[]>(() => [
   { heading: 'Chapter' },
   { label: 'New chapter', icon: Plus, disabled: creatingChapter.value, action: () => void createChapter() },
   { label: 'Save', icon: Save, disabled: !dirty.value || saving.value, action: () => flushSave() },
-  { label: 'Batch chapters', icon: Layers, action: () => emit('openBatch') },
-  { divider: true },
-  { heading: 'AI tools' },
-  { label: 'Proofread', icon: MessageSquare, disabled: working.value || !content.value.trim(), action: () => void runProofread() },
-  { label: 'Polish', icon: Sparkles, disabled: working.value || !content.value.trim(), action: () => void polishAll() },
-  { label: 'De-AI', icon: Wand2, disabled: humanizing.value || streaming.value || working.value || !content.value.trim(), action: () => void runHumanizeChapter() },
-  { label: 'Catch me up', icon: AlignLeft, disabled: working.value, action: () => void runRecap() },
   { divider: true },
   { heading: 'View' },
   { label: 'Write', icon: PenLine, checked: viewMode.value === 'write', action: () => { viewMode.value = 'write' } },
@@ -249,6 +238,64 @@ function plainParagraphHtml(text: string): string {
 }
 
 const issues = computed(() => chapter.value?.proofreadingIssues ?? [])
+const annotations = computed(() => chapter.value?.annotations ?? [])
+const annotationsOpen = ref(false)
+
+watch(() => chapter.value?.id, () => { annotationsOpen.value = false })
+
+async function removeAnnotation(id: string) {
+  const currentProject = project.value
+  const currentChapter = chapter.value
+  if (!currentProject || !currentChapter) return
+  const nextChapters = currentProject.chapters.map(item =>
+    item.id === currentChapter.id
+      ? { ...item, annotations: (item.annotations ?? []).filter(note => note.id !== id) }
+      : item,
+  )
+  await projectStore.updateProject(currentProject.id, { chapters: nextChapters })
+}
+
+async function clearAnnotations() {
+  const currentProject = project.value
+  const currentChapter = chapter.value
+  if (!currentProject || !currentChapter) return
+  const nextChapters = currentProject.chapters.map(item =>
+    item.id === currentChapter.id
+      ? { ...item, annotations: [] }
+      : item,
+  )
+  await projectStore.updateProject(currentProject.id, { chapters: nextChapters })
+  annotationsOpen.value = false
+}
+
+function jumpToExcerpt(excerpt: string) {
+  const target = excerpt.trim()
+  if (!target) return
+  if (viewMode.value === 'write') {
+    const surface = document.querySelector<HTMLElement>('.editor-surface')
+    if (surface) {
+      const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT)
+      let node = walker.nextNode()
+      while (node) {
+        const text = node.textContent ?? ''
+        const idx = text.indexOf(target)
+        if (idx !== -1) {
+          const range = document.createRange()
+          range.setStart(node, idx)
+          range.setEnd(node, idx + target.length)
+          const sel = window.getSelection()
+          sel?.removeAllRanges()
+          sel?.addRange(range)
+          const rect = range.getBoundingClientRect()
+          const hostRect = surface.getBoundingClientRect()
+          surface.scrollTop += rect.top - hostRect.top - hostRect.height * 0.35
+          return
+        }
+        node = walker.nextNode()
+      }
+    }
+  }
+}
 const statLine = computed(() => formatChapterTextStats(chapterTextStats(content.value), tr))
 const saveStatusText = computed(() =>
   saving.value ? tr('Saving') : dirty.value ? tr('Unsaved') : tr('Saved'),
@@ -290,6 +337,20 @@ const selectionMenu = computed<DropdownItem[]>(() => [
       </template>
       <template #actions>
         <button
+          v-if="annotations.length"
+          type="button"
+          class="capsule h-8 min-h-8 gap-1 px-2.5 text-meta sm:px-3"
+          :class="annotationsOpen ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
+          :aria-expanded="annotationsOpen"
+          :title="tr('Annotations')"
+          @click="annotationsOpen = !annotationsOpen"
+        >
+          <MessageSquareText :size="13" />
+          <span class="hidden sm:inline">{{ tr('Annotations') }}</span>
+          <span>{{ annotations.length }}</span>
+        </button>
+
+        <button
           type="button"
           class="capsule h-8 min-h-8 gap-1 px-2.5 text-meta sm:px-3"
           :class="conceptStore.proposals.length ? 'bg-accent-subtle text-accent' : 'bg-surface-2'"
@@ -317,11 +378,15 @@ const selectionMenu = computed<DropdownItem[]>(() => [
         <button
           class="app-key-action h-8 min-h-8 gap-1.5 px-3 text-meta"
           :disabled="working || Boolean(inlineReview)"
+          :aria-busy="streaming"
           @click="streaming ? stopContinue() : runContinue()"
         >
-          <Pause v-if="streaming" :size="13" />
+          <span
+            v-if="streaming"
+            class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current/30 border-t-current"
+          />
           <Play v-else :size="13" />
-          <span>{{ streaming ? tr('Stop') : tr('Continue') }}</span>
+          <span>{{ streaming ? tr('Stop') : tr('Continue writing') }}</span>
         </button>
       </template>
     </StudioViewHeader>
@@ -421,10 +486,7 @@ const selectionMenu = computed<DropdownItem[]>(() => [
               class="markdown-preview max-w-[78ch]"
               data-mark-container
               v-html="previewHtml"
-              @mouseover="previewHover.handleMouseOver"
-              @mouseout="previewHover.handleMouseOut"
-              @focusin="previewHover.handleFocusIn"
-              @focusout="previewHover.handleFocusOut"
+              @click="previewHover.handleClick"
             ></div>
             <p v-else class="text-base text-text-muted">{{ tr('Start writing, or press Continue and edit what arrives.') }}</p>
 
@@ -449,6 +511,9 @@ const selectionMenu = computed<DropdownItem[]>(() => [
               :chapter-title="title || chapter?.title"
               :placeholder="tr('Start writing, or press Ctrl+I to generate or edit.')"
               :inline-review="inlineReview"
+              :disabled="streaming"
+              :stream-text="continueText"
+              :stream-reasoning="continueReasoning"
               @update:selection="syncSelectionFromOffsets"
               @open-element="emit('openElement', $event)"
               @inline-request="inlineSession.runRequest"
@@ -469,7 +534,7 @@ const selectionMenu = computed<DropdownItem[]>(() => [
 
         <aside
           v-if="reviewOpen"
-          class="fixed inset-0 z-[75] w-full shrink-0 overflow-hidden bg-surface-1 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:w-[340px] md:rounded-ios md:bg-surface-2/60 md:py-0"
+          class="fixed inset-0 z-[75] w-full shrink-0 overflow-hidden bg-surface-1 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:w-[340px] md:border-l md:border-[var(--app-border-hairline)] md:bg-surface-2/35 md:py-0"
         >
           <ProofreadingReview
             :issues="issues"
@@ -479,6 +544,19 @@ const selectionMenu = computed<DropdownItem[]>(() => [
             @ignore="ignoreIssue"
             @polish-all="polishAll"
             @close="reviewOpen = false"
+          />
+        </aside>
+
+        <aside
+          v-else-if="annotationsOpen && annotations.length"
+          class="fixed inset-0 z-[75] w-full shrink-0 overflow-hidden bg-surface-1 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] md:static md:z-auto md:w-[320px] md:border-l md:border-[var(--app-border-hairline)] md:bg-surface-2/35 md:py-0"
+        >
+          <ChapterAnnotationsPanel
+            :annotations="annotations"
+            @jump="jumpToExcerpt"
+            @remove="removeAnnotation"
+            @clear="clearAnnotations"
+            @close="annotationsOpen = false"
           />
         </aside>
       </div>

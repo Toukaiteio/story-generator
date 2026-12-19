@@ -16,7 +16,8 @@ function blockText(block: Node): string {
 export function editorBlocks(root: HTMLElement): Node[] {
   return Array.from(root.childNodes).filter(node => {
     if (node.nodeType === Node.ELEMENT_NODE) {
-      return (node as HTMLElement).dataset.inlineHost !== 'true'
+      const el = node as HTMLElement
+      return el.dataset.inlineHost !== 'true' && el.dataset.streamHost !== 'true'
     }
     return node.nodeType === Node.TEXT_NODE && Boolean(node.textContent)
   })

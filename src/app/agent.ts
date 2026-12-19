@@ -30,8 +30,10 @@ import {
   type StudioProposal,
 } from '@/services/agent/studioAgentTools'
 import { generateChapterDraft } from '@/services/pipeline/chapterGeneration'
+import { issueMeetsSeverityThreshold } from '@/services/pipeline/chapterPlanEntries'
 import { toolCancelled, toolFailure, toolSuccess } from '@/services/agent/toolFeedback'
 import { generateId } from '@/lib/id'
+import { useProviderStore } from '@/stores/provider'
 import { useStoryProject, useWritingStyleLibrary } from './data'
 import { resolveModel } from './modelResolver'
 
@@ -46,7 +48,7 @@ const AGENT_SCOPE_KEY = 'studio-agent'
 const SYSTEM_DIRECTIVE = [
   'You are the author’s writing partner with full access to this novel. Use the read tools (including read_chapter_plan, read_characters, read_elements) to inspect the story before proposing changes.',
   'Work in two distinct phases. First plan: build or refine the master outline and per-chapter plans with propose_story_outline and propose_chapter_plan. Never write chapter prose during planning.',
-  'Second, generate empty or rewritten chapters one at a time with write_chapter_draft. For targeted revisions, fixes, or polishing inside an existing chapter, read the chapter first and use edit_chapter_content instead of rewriting the whole chapter. Never print chapter prose as assistant text; tool results carry all content.',
+  'Second, generate empty or rewritten chapters one at a time with write_chapter_draft. For targeted revisions or fixes inside an existing chapter, read the chapter first and use edit_chapter_content. Use proofread_chapter to audit a chapter for issues and polish_chapter for full-chapter prose polishing or de-AI passes. Use annotate_chapter to attach notes or explanations to exact excerpts instead of putting non-story commentary inside chapter prose. Never print chapter prose as assistant text; tool results carry all content.',
   'Use update_character / delete_character and update_element / delete_element when modifying, renaming, advancing element states, or removing existing cast and elements—never duplicate them with create tools.',
   'When the user pastes reference text to extract or imitate a writing style, inspect saved styles with read_writing_styles if needed, analyze the prose voice (tone, rhythm, diction, POV, pacing, dialogue), and call propose_writing_style with structured skill fields (signature, rules, antiPatterns, exemplars, whenToUse) and a full markdown content guide.',
   'For complex multi-step work (3+ dependent edits, multi-chapter plans, or batch updates), call update_todolist first to set a short checklist (at most one in_progress item) and update it as steps finish.',
@@ -199,6 +201,150 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
         })
       } catch {
         return result
+      }
+    }
+
+    if (name === 'annotate_chapter') {
+      const rawIndex = args.chapterIndex
+      const index = Number(rawIndex)
+      if (!Number.isInteger(index) || index < 1) {
+        return fail(toolCall, 'invalid_arguments', `annotate_chapter received chapterIndex=${JSON.stringify(rawIndex)}, which is not a positive integer.`, {
+          hint: 'Pass the 1-based number of an existing chapter.',
+          received: rawIndex,
+        })
+      }
+      const project = resolveProject()
+      if (!project) {
+        return fail(toolCall, 'no_project', 'No active project is loaded.')
+      }
+      const chapter = project.chapters.find(item => item.index === index - 1)
+      if (!chapter) {
+        return fail(toolCall, 'chapter_not_found', `Chapter ${index} does not exist. Valid chapter numbers are 1-${project.chapters.length}.`)
+      }
+      const rawList = Array.isArray(args.annotations) ? args.annotations : []
+      const now = new Date().toISOString()
+      const items = rawList
+        .map((entry: any) => ({
+          id: generateId(),
+          excerpt: typeof entry?.excerpt === 'string' ? entry.excerpt.trim() : '',
+          note: typeof entry?.note === 'string' ? entry.note.trim() : '',
+          author: 'agent' as const,
+          createdAt: now,
+        }))
+        .filter(item => item.excerpt && item.note)
+      if (!items.length) {
+        return fail(toolCall, 'invalid_arguments', 'annotate_chapter requires at least one item with non-empty excerpt and note.')
+      }
+      const projectStore = useStoryProject()
+      const nextChapters = project.chapters.map(item =>
+        item.id === chapter.id
+          ? { ...item, annotations: [...(item.annotations ?? []), ...items], updatedAt: now }
+          : item,
+      )
+      await projectStore.updateProject(project.id, { chapters: nextChapters })
+      return ok(toolCall, {
+        chapterIndex: index,
+        added: items.length,
+        total: (chapter.annotations?.length ?? 0) + items.length,
+      })
+    }
+
+    if (name === 'proofread_chapter' || name === 'polish_chapter') {
+      const rawIndex = args.chapterIndex
+      const index = Number(rawIndex)
+      if (!Number.isInteger(index) || index < 1) {
+        return fail(toolCall, 'invalid_arguments', `${name} received chapterIndex=${JSON.stringify(rawIndex)}, which is not a positive integer.`, {
+          hint: 'Pass the 1-based number of an existing chapter, for example 3.',
+          received: rawIndex,
+        })
+      }
+      const project = resolveProject()
+      if (!project) {
+        return fail(toolCall, 'no_project', 'No active project is loaded.', {
+          hint: 'Ask the user to open a project first.',
+        })
+      }
+      const chapter = project.chapters.find(item => item.index === index - 1)
+      if (!chapter) {
+        return fail(toolCall, 'chapter_not_found', `Chapter ${index} does not exist. Valid chapter numbers are 1-${project.chapters.length}.`, {
+          hint: 'Call read_chapters first, then use an existing 1-based chapter number.',
+          target: `chapter ${index}`,
+        })
+      }
+      if (!chapter.content.trim()) {
+        return fail(toolCall, 'empty_chapter', `Chapter ${index} ("${chapter.title}") has no prose yet.`, {
+          hint: 'Call write_chapter_draft first before proofreading or polishing.',
+          target: `chapter ${index}`,
+        })
+      }
+      try {
+        const { useStudioActions } = await import('./interactions')
+        const interactions = useStudioActions()
+        if (name === 'proofread_chapter') {
+          await withAbort(options.signal, interactions.proofreadChapter(chapter.id))
+          const refreshed = resolveProject()?.chapters.find(item => item.id === chapter.id) ?? chapter
+          const minSeverity = useProviderStore().toolWorkflowSettings.minIssueSeverity
+          const allIssues = refreshed.proofreadingIssues ?? []
+          const matched = allIssues.filter(issue => !issue.ignored && issueMeetsSeverityThreshold(issue, minSeverity))
+          return ok(toolCall, {
+            chapterIndex: index,
+            title: chapter.title,
+            minSeverity,
+            totalFound: allIssues.length,
+            count: matched.length,
+            issues: matched.slice(0, 20).map(issue => ({
+              severity: issue.severity,
+              category: issue.category,
+              title: issue.title,
+              excerpt: issue.excerpt,
+              explanation: issue.explanation,
+              suggestedFix: issue.suggestedFix,
+            })),
+          })
+        }
+        const instruction = typeof args.instruction === 'string' ? args.instruction.trim() : ''
+        const polished = String(await withAbort(options.signal, interactions.polishChapter(chapter.id, instruction))).trim()
+        if (!polished) {
+          return fail(toolCall, 'empty_polish', `Polishing chapter ${index} ("${chapter.title}") returned empty text.`, {
+            hint: 'Retry once or use edit_chapter_content for targeted improvements.',
+            target: `chapter ${index}`,
+          })
+        }
+        if (!options.onProposal) {
+          return fail(toolCall, 'tool_unavailable', 'Write proposals are not available here, so the polished chapter was discarded.', {
+            hint: 'Report that the polished chapter could not be proposed.',
+          })
+        }
+        const proposal: StudioProposal = { kind: 'set_chapter_content', chapterIndex: index, content: polished }
+        const decision = await withAbort(options.signal, options.onProposal(proposal, toolCall.id))
+        if (decision.error) {
+          return fail(toolCall, 'apply_failed', `Could not apply the polished chapter ${index}: ${decision.error}`, {
+            hint: 'Report the failure to the user.',
+            target: `chapter ${index}`,
+          })
+        }
+        if (!decision.accepted) {
+          userDeclinedProposal = true
+          return ok(toolCall, {
+            accepted: false,
+            declined: true,
+            chapterIndex: index,
+            message: `The user declined the polished draft for chapter ${index}. Nothing was changed.`,
+          })
+        }
+        return ok(toolCall, {
+          accepted: true,
+          applied: true,
+          chapterIndex: index,
+          length: polished.length,
+          message: `The polished draft for chapter ${index} was applied and saved.`,
+        })
+      } catch (error: any) {
+        if (error?.name === 'AbortError' || options.signal?.aborted) throw error
+        return fail(toolCall, 'tool_failed', `${name} failed for chapter ${index}: ${error?.message || String(error)}`, {
+          hint: 'Report this error to the user.',
+          target: `chapter ${index}`,
+        })
       }
     }
 
@@ -449,6 +595,14 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
     ? `${SYSTEM_DIRECTIVE}\nAuto-approve is on: write tools apply immediately, so never ask the user to confirm a change. Keep working until the task is complete.`
     : SYSTEM_DIRECTIVE
 
+  let maxRounds = 16
+  try {
+    const configuredRounds = useProviderStore().toolWorkflowSettings.maxToolCallRounds
+    if (Number.isFinite(configuredRounds) && configuredRounds > 0) maxRounds = Math.trunc(configuredRounds)
+  } catch {
+    // Tests and headless callers may run without an active Pinia instance.
+  }
+
   const result = await runAgentLoop({
     modelRef,
     contextTokens,
@@ -457,8 +611,8 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
     prompt: options.prompt,
     tools: getStudioTools(),
     executeTool,
-    maxRounds: 12,
-    maxTokens: modelMaxTokens ?? 8192,
+    maxRounds,
+    maxTokens: modelMaxTokens ?? 64000,
     signal: options.signal,
     language: options.project.language,
     onTurnEnd: turn => {
@@ -487,7 +641,7 @@ export async function runStudioAgentTurn(options: StudioAgentTurnOptions): Promi
         system: `${system}\nThe tool work for this turn is finished. Reply with the final completion summary now and do not call tools.`,
         history: result.messages.filter(message => message.role !== 'system'),
         prompt: 'Write the completion summary now: what changed (chapter numbers and fields), what the user should review, and the next step.',
-        maxTokens: modelMaxTokens ?? 8192,
+        maxTokens: modelMaxTokens ?? 64000,
         signal: options.signal,
         language: options.project.language,
       }, callbacks)

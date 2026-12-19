@@ -93,7 +93,7 @@ const rootClass = computed(() =>
 const triggerClass = computed(() =>
   props.variant === 'sidebar'
     ? 'flex min-h-8 w-full items-center justify-between gap-1.5 rounded-lg bg-surface-2 px-2.5 text-caption text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60'
-    : 'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg bg-surface-2/70 px-2.5 text-meta text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60'
+    : 'inline-flex h-6 max-w-full items-center gap-1 rounded-md px-2 text-2xs text-text-secondary transition-colors hover:bg-surface-2 hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-60'
 )
 
 const groups = computed(() =>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BookOpen, Layers, List, MessageSquare, Shapes } from 'lucide-vue-next'
+import { BookOpen, List, MessageSquare, Shapes } from 'lucide-vue-next'
 import AgentSessionList from './agent/AgentSessionList.vue'
 import ChapterList from './ChapterList.vue'
 import { useWorkspaceUi } from '@/app'
@@ -33,7 +33,6 @@ const emit = defineEmits<{
   selectSession: [projectId: string | null, sessionId: string]
   createSession: [projectId: string | null]
   removeSession: [projectId: string | null, sessionId: string]
-  openBatch: []
 }>()
 
 const tr = translatePhrase
@@ -110,16 +109,6 @@ const tab = computed({
         @open="emit('openChapter', $event)"
         @plan="emit('planChapter', $event)"
       />
-      <div v-if="props.chapters.length" class="shrink-0 border-t border-[var(--app-border-hairline)] p-2">
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 rounded-ios px-2.5 py-1.5 text-caption text-text-secondary transition-colors hover:bg-surface-1 hover:text-text-primary"
-          @click="emit('openBatch')"
-        >
-          <Layers :size="14" class="shrink-0" />
-          <span>{{ tr('Batch') }}</span>
-        </button>
-      </div>
     </template>
   </aside>
 </template>

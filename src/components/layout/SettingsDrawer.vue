@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Database,
   Download,
+  ExternalLink,
   FolderOpen,
   FolderSync,
   Globe,
@@ -47,24 +48,11 @@ const open = computed({
 })
 
 const toolRoundPresets = [8, 16, 24, 32]
-const rewindPresets = [0, 1, 3, 5]
-const inlineOutputPresets = [
-  { label: '8K', value: 8192 },
-  { label: '16K', value: 16384 },
-  { label: '32K', value: 32768 },
-  { label: '64K', value: 64000 },
-]
 const chapterWordsPresets = [
   { label: '1K', value: 1000 },
   { label: '2K', value: 2000 },
   { label: '3K', value: 3000 },
   { label: '5K', value: 5000 },
-]
-const inlineContextPresets = [
-  { label: '32K', value: 32768 },
-  { label: '64K', value: 65536 },
-  { label: '128K', value: 128000 },
-  { label: '200K', value: 200000 },
 ]
 const severityOptions = [
   { label: tr('Low'), value: 'low' },
@@ -241,7 +229,18 @@ function savePrompt() {
         </div>
         <div class="space-y-2 p-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-meta text-text-muted">v{{ APP_VERSION }}</span>
+            <div class="flex items-center gap-3">
+              <span class="text-meta text-text-muted">v{{ APP_VERSION }}</span>
+              <a
+                href="https://github.com/Toukaiteio/story-generator"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 text-meta text-text-secondary transition-colors hover:text-text-primary"
+              >
+                <span>GitHub</span>
+                <ExternalLink :size="12" />
+              </a>
+            </div>
             <div class="flex shrink-0 flex-wrap gap-1.5">
               <BaseButton v-if="pwa.canInstall.value" variant="primary" size="sm" @click="pwa.installApp()">
                 <Download :size="14" />
@@ -310,38 +309,6 @@ function savePrompt() {
           </section>
 
           <section>
-            <p class="mb-1.5 text-meta font-medium text-text-secondary">{{ tr('Rewind points') }}</p>
-            <div class="flex flex-wrap gap-1.5">
-              <button
-                v-for="points in rewindPresets"
-                :key="points"
-                type="button"
-                class="h-7 rounded-lg border px-2.5 text-meta transition-colors"
-                :class="ui.vibeRewindPoints === points ? 'border-accent/40 bg-accent-subtle font-medium text-accent' : 'border-line bg-surface-1 text-text-secondary hover:bg-surface-2'"
-                @click="ui.setVibeRewindPoints(points)"
-              >
-                {{ points }}
-              </button>
-            </div>
-          </section>
-
-          <section>
-            <p class="mb-1.5 text-meta font-medium text-text-secondary">{{ tr('Inline max output tokens') }}</p>
-            <div class="flex flex-wrap gap-1.5">
-              <button
-                v-for="preset in inlineOutputPresets"
-                :key="preset.value"
-                type="button"
-                class="h-7 rounded-lg border px-2.5 text-meta transition-colors"
-                :class="catalog.toolWorkflowSettings.inlineMaxOutputTokens === preset.value ? 'border-accent/40 bg-accent-subtle font-medium text-accent' : 'border-line bg-surface-1 text-text-secondary hover:bg-surface-2'"
-                @click="catalog.setInlineMaxOutputTokens(preset.value)"
-              >
-                {{ preset.label }}
-              </button>
-            </div>
-          </section>
-
-          <section>
             <p class="mb-1.5 text-meta font-medium text-text-secondary">{{ tr('Chapter min words') }}</p>
             <div class="flex flex-wrap gap-1.5">
               <button
@@ -351,22 +318,6 @@ function savePrompt() {
                 class="h-7 rounded-lg border px-2.5 text-meta transition-colors"
                 :class="catalog.toolWorkflowSettings.chapterMinWords === preset.value ? 'border-accent/40 bg-accent-subtle font-medium text-accent' : 'border-line bg-surface-1 text-text-secondary hover:bg-surface-2'"
                 @click="catalog.setChapterMinWords(preset.value)"
-              >
-                {{ preset.label }}
-              </button>
-            </div>
-          </section>
-
-          <section>
-            <p class="mb-1.5 text-meta font-medium text-text-secondary">{{ tr('Inline context window') }}</p>
-            <div class="flex flex-wrap gap-1.5">
-              <button
-                v-for="preset in inlineContextPresets"
-                :key="preset.value"
-                type="button"
-                class="h-7 rounded-lg border px-2.5 text-meta transition-colors"
-                :class="catalog.toolWorkflowSettings.inlineContextTokens === preset.value ? 'border-accent/40 bg-accent-subtle font-medium text-accent' : 'border-line bg-surface-1 text-text-secondary hover:bg-surface-2'"
-                @click="catalog.setInlineContextTokens(preset.value)"
               >
                 {{ preset.label }}
               </button>

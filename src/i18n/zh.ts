@@ -1,4 +1,4 @@
-﻿export default {
+export default {
   common: {
     save: '保存',
     cancel: '取消',
@@ -19,8 +19,6 @@
     language: '语言',
     languageLabel: '界面语言',
     storage: '存储',
-    defaultStoragePath: '默认项目保存目录',
-    defaultStoragePathDescription: '创建新项目时建议的初始目录。',
     browse: '浏览',
     about: '关于',
     version: '版本',

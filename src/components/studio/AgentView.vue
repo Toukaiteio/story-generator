@@ -2,8 +2,11 @@
 import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Compass, ListChecks, Map, PenLine, Rocket, Wand2 } from 'lucide-vue-next'
-import { useStoryProject } from '@/app'
+import { useModelCatalog, useStoryProject } from '@/app'
 import { useStudioAgent } from '@/composables/useStudioAgent'
+import { decodeProviderModelRef } from '@/services/provider/catalog'
+import { estimateTokens } from '@/services/context'
+import { getStudioTools } from '@/services/agent/studioAgentTools'
 import { translatePhrase } from '@/i18n'
 import StudioViewHeader from './StudioViewHeader.vue'
 import AgentThread from './agent/AgentThread.vue'
@@ -19,6 +22,7 @@ const emit = defineEmits<{
 const tr = translatePhrase
 const router = useRouter()
 const projectStore = useStoryProject()
+const catalog = useModelCatalog()
 const agent = useStudioAgent()
 
 const hasProject = computed(() => Boolean(projectStore.activeProject))
@@ -83,6 +87,26 @@ const studioSuggestions = [
   { icon: Wand2, title: 'Revise a chapter', detail: 'Proofread or polish a specific chapter' },
 ]
 
+const activeContextTokens = computed(() => {
+  const ref = decodeProviderModelRef(model.value)
+    ?? catalog.getAgentModelBinding('studioAgent')
+    ?? catalog.getDefaultModelRefForRole('studioAgent')
+  const info = ref ? catalog.getModelByRef(ref) : null
+  const tokens = Number(info?.model.contextTokens)
+  return Number.isFinite(tokens) && tokens > 0 ? tokens : 128000
+})
+
+const instructionsTokens = estimateTokens(JSON.stringify(getStudioTools())) + 400
+
+const conversationTokens = computed(() => {
+  let total = estimateTokens(draft.value)
+  for (const message of agent.messages.value) {
+    total += estimateTokens(message.content || '')
+    if (message.reasoning) total += estimateTokens(message.reasoning)
+  }
+  return total
+})
+
 const suggestions = computed(() => (hasProject.value ? studioSuggestions : creationSuggestions))
 
 onMounted(() => { void agent.loadSessions() })
@@ -126,6 +150,9 @@ function selectProjectContext(projectId: string | null) {
             v-model:yolo="yolo"
             :busy="agent.busy.value"
             :can-send="agent.canSend.value"
+            :context-tokens="activeContextTokens"
+            :instructions-tokens="instructionsTokens"
+            :conversation-tokens="conversationTokens"
             @send="send"
             @stop="agent.stop"
           />
@@ -179,6 +206,9 @@ function selectProjectContext(projectId: string | null) {
             :busy="agent.busy.value"
             :can-send="agent.canSend.value"
             :placeholder="hasProject ? undefined : tr('Describe your story idea')"
+            :context-tokens="activeContextTokens"
+            :instructions-tokens="instructionsTokens"
+            :conversation-tokens="conversationTokens"
             @send="send"
             @stop="agent.stop"
           />

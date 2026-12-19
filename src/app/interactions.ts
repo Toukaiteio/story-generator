@@ -139,34 +139,85 @@ export function useStudioActions() {
 
   async function continueChapter(
     chapterId: string,
-    options: { onToken?: (token: string) => void; signal?: AbortSignal } = {},
+    options: {
+      onToken?: (token: string) => void
+      onReasoningToken?: (token: string) => void
+      onReset?: () => void
+      signal?: AbortSignal
+    } = {},
   ): Promise<string> {
     const project = requireProject()
     const chapterIndex = project.chapters.findIndex(item => item.id === chapterId)
     const chapter = project.chapters[chapterIndex]
     if (!chapter) throw new Error('Chapter not found.')
-    const { modelRef, contextTokens } = resolveModel('writer')
+    const { modelRef, contextTokens, maxTokens: modelMaxTokens } = resolveModel('writer')
+    const system = 'You are the author writing this novel. Continue the chapter seamlessly from the anchor. Return only story prose that directly continues the last sentence. Match the established voice, tense, and person. Do not repeat the anchor, add headings, or summarize.'
+    const contextBlocks = buildStudioContext(project, chapterIndex)
+    const maxTokens = modelMaxTokens ?? 64000
 
-    const anchor = chapter.content.trim().slice(-1500)
-    const result = await runAgentLoop(
-      {
-        modelRef,
-        contextTokens,
-        ...conceptCreationTools(chapterIndex),
-        system: 'You are the author writing this novel. Continue the chapter seamlessly from the anchor. Return only story prose that directly continues the last sentence. Match the established voice, tense, and person. Do not repeat the anchor, add headings, or summarize.',
-        contextBlocks: buildStudioContext(project, chapterIndex),
-        prompt: [
-          `Chapter ${chapter.index + 1}: ${chapter.title}`,
-          chapter.outline.objective ? `Chapter goal: ${chapter.outline.objective}` : '',
-          'Chapter so far (anchor):\n' + (anchor || '(empty — begin the chapter from its outline)'),
-        ].filter(Boolean).join('\n\n'),
-        temperature: 0.8,
-        maxTokens: 8192,
-        signal: options.signal,
-      },
-      { onToken: options.onToken },
-    )
-    return result.content.trim()
+    const runOnce = async (anchor: string, reminder?: string): Promise<string> => {
+      const result = await runAgentLoop(
+        {
+          modelRef,
+          contextTokens,
+          ...conceptCreationTools(chapterIndex),
+          system,
+          contextBlocks,
+          prompt: [
+            `Chapter ${chapter.index + 1}: ${chapter.title}`,
+            chapter.outline.objective ? `Chapter goal: ${chapter.outline.objective}` : '',
+            reminder ?? '',
+            'Chapter so far (anchor):\n' + (anchor || '(empty — begin the chapter from its outline)'),
+          ].filter(Boolean).join('\n\n'),
+          temperature: 0.8,
+          maxTokens,
+          signal: options.signal,
+        },
+        { onToken: options.onToken, onReasoningToken: options.onReasoningToken },
+      )
+      return result.content.trim()
+    }
+
+    const baseAnchor = chapter.content.trim().slice(-1500)
+    const MAX_RETRIES = 2
+    let draft = ''
+    let lastError: unknown = null
+
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+      if (options.signal?.aborted) break
+      if (attempt > 0) options.onReset?.()
+      try {
+        const reminder = attempt > 0
+          ? 'Output the story continuation prose directly now. Do not spend the whole budget reasoning.'
+          : undefined
+        draft = await runOnce(baseAnchor, reminder)
+        lastError = null
+        if (draft) break
+      } catch (error: any) {
+        if (error?.name === 'AbortError' || options.signal?.aborted) throw error
+        lastError = error
+      }
+    }
+
+    if (!draft && lastError) throw lastError
+    if (!draft || options.signal?.aborted) return draft
+
+    // If the continuation stopped mid-sentence, run one seamless follow-up pass.
+    const endsCleanly = /[。！？…”’」』》.!?"'…—]\s*$/.test(draft)
+    if (!endsCleanly) {
+      const combinedAnchor = `${baseAnchor}\n${draft}`.slice(-1500)
+      try {
+        const tail = await runOnce(
+          combinedAnchor,
+          'Your previous continuation stopped mid-sentence. Finish the scene cleanly starting right after the last character.',
+        )
+        if (tail) draft = `${draft}${tail}`
+      } catch (error: any) {
+        if (error?.name === 'AbortError' || options.signal?.aborted) throw error
+      }
+    }
+
+    return draft
   }
 
   async function humanizeText(
@@ -208,7 +259,7 @@ export function useStudioActions() {
           'Keep every fact, story beat, and character voice. Do not shorten the scene or add new events.',
         ].join('\n\n'),
         temperature: 0.5,
-        maxTokens: 8192,
+        maxTokens: 64000,
         signal: options.signal,
         language: project.language,
       }, { onToken: options.onToken })
@@ -301,7 +352,7 @@ export function useStudioActions() {
           ? `Propose chapter ${nextIndex + 1}. This story has no fixed length, so plan the chapter on its own merits and end it on a hook that could carry forward or close the book.`
           : `Propose chapter ${nextIndex + 1} of ${plannedChapterCount(project)}.`,
       temperature: 0.7,
-      maxTokens: 8192,
+      maxTokens: 64000,
     })
 
     return {
@@ -408,7 +459,7 @@ export function useStudioActions() {
         history: options.history,
         prompt,
         temperature: 0.7,
-        maxTokens: 8192,
+        maxTokens: 64000,
         signal: options.signal,
       },
       { onToken: options.onToken },
@@ -467,7 +518,12 @@ export function useStudioActions() {
       chapterNumber: number
       chapterTitle: string
     },
-    options: { onToken?: (token: string) => void; signal?: AbortSignal } = {},
+    options: {
+      onToken?: (token: string) => void
+      onReasoningToken?: (token: string) => void
+      onReset?: () => void
+      signal?: AbortSignal
+    } = {},
   ): Promise<InlineAgentTurnResult> {
     const directive = payload.directive.trim()
     if (!directive) throw new Error('No instruction given.')
@@ -475,10 +531,8 @@ export function useStudioActions() {
     const isStoryBible = payload.targetId === 'story-bible' || payload.chapterNumber <= 0
     const chapterIndex = isStoryBible ? 0 : Math.max(0, payload.chapterNumber - 1)
     const chapter = isStoryBible ? undefined : project.chapters[chapterIndex]
-    const catalog = useModelCatalog()
-    const { modelRef } = resolveModel('editingAI')
-
-    return runInlineAgentTurn({
+    const { modelRef, contextTokens, maxTokens: modelMaxTokens } = resolveModel('editingAI')
+    const baseRequest = {
       facts: {
         projectId: project.id,
         chapterId: isStoryBible ? 'story-bible' : (chapter?.id ?? `chapter-${chapterIndex}`),
@@ -494,7 +548,6 @@ export function useStudioActions() {
         range: payload.range,
         original: payload.original,
       },
-      directive,
       data: {
         storyFacts: () => [
           project.outline ? `Story outline:\n${project.outline}` : '',
@@ -522,7 +575,7 @@ export function useStudioActions() {
             words: countWords(item.content || item.polishedContent),
             brief: (item.outline.objective || item.summary || '').slice(0, 140),
           })),
-        chapterContent: chapterNumber => {
+        chapterContent: (chapterNumber: number) => {
           const item = project.chapters[chapterNumber - 1]
           return item ? (item.content || item.polishedContent) : null
         },
@@ -538,11 +591,36 @@ export function useStudioActions() {
         ].filter(Boolean).join('\n'),
       },
       modelRef,
-      maxTokens: catalog.toolWorkflowSettings.inlineMaxOutputTokens,
-      contextTokens: catalog.toolWorkflowSettings.inlineContextTokens,
+      maxTokens: modelMaxTokens ?? 64000,
+      contextTokens,
       signal: options.signal,
       onToken: options.onToken,
-    })
+      onReasoningToken: options.onReasoningToken,
+    }
+
+    const MAX_RETRIES = 2
+    let lastResult: InlineAgentTurnResult | null = null
+    let lastError: unknown = null
+
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+      if (options.signal?.aborted) break
+      if (attempt > 0) options.onReset?.()
+      try {
+        const turnDirective = attempt > 0
+          ? `${directive}\n\nReturn the requested text directly now. Do not spend the whole budget reasoning.`
+          : directive
+        const result = await runInlineAgentTurn({ ...baseRequest, directive: turnDirective })
+        lastResult = result
+        lastError = null
+        if (result.text.trim()) return result
+      } catch (error: any) {
+        if (error?.name === 'AbortError' || options.signal?.aborted) throw error
+        lastError = error
+      }
+    }
+
+    if (!lastResult?.text.trim() && lastError) throw lastError
+    return lastResult ?? { text: '', compacted: false, savedTokens: 0 }
   }
 
   /** Runs the saved proofreading issues through the polisher and returns the text. */
@@ -573,7 +651,7 @@ export function useStudioActions() {
         ? 'Expand and tighten this outline into the story blueprint.'
         : 'Write the story blueprint from the project premise.',
       temperature: 0.7,
-      maxTokens: 8192,
+      maxTokens: 64000,
       signal: options.signal,
     })
     const outline = String(payload.outline ?? '').trim()

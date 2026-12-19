@@ -339,6 +339,61 @@ const WRITE_TOOLS: ToolDefinition[] = [
 
 export const WRITING_STYLE_PARAMETERS = WRITE_TOOLS[WRITE_TOOLS.length - 1].parameters
 
+const AGENT_ACTION_TOOLS: ToolDefinition[] = [
+  {
+    name: 'proofread_chapter',
+    description:
+      'Audit an existing chapter for grammar, typo, pacing, logic, character, and continuity issues. '
+      + 'Filters results by the workspace minimum severity setting and returns structured issues.',
+    parameters: {
+      type: 'object',
+      properties: {
+        chapterIndex: { type: 'number', description: '1-based chapter number.' },
+      },
+      required: ['chapterIndex'],
+    },
+  },
+  {
+    name: 'polish_chapter',
+    description:
+      'Polish an existing chapter (prose flow, clarity, and saved proofreading issues), then propose the revised text for review. '
+      + 'Never output polished chapter prose as assistant text.',
+    parameters: {
+      type: 'object',
+      properties: {
+        chapterIndex: { type: 'number', description: '1-based chapter number.' },
+        instruction: { type: 'string', description: 'Optional polishing or de-AI guidance for this chapter.' },
+      },
+      required: ['chapterIndex'],
+    },
+  },
+  {
+    name: 'annotate_chapter',
+    description:
+      'Attach side-notes or commentary to specific excerpts in a chapter. '
+      + 'Use this instead of putting notes, explanations, or meta-commentary inside chapter prose.',
+    parameters: {
+      type: 'object',
+      properties: {
+        chapterIndex: { type: 'number', description: '1-based chapter number.' },
+        annotations: {
+          type: 'array',
+          description: 'List of excerpt-anchored notes to attach to the chapter.',
+          items: {
+            type: 'object',
+            properties: {
+              excerpt: { type: 'string', description: 'Exact short snippet from the chapter prose.' },
+              note: { type: 'string', description: 'Concise note, rationale, or suggestion about this snippet.' },
+            },
+            required: ['excerpt', 'note'],
+          },
+        },
+      },
+      required: ['chapterIndex', 'annotations'],
+    },
+  },
+]
+
 const WRITE_TOOL_NAMES = new Set(WRITE_TOOLS.map(tool => tool.name))
 
 export function getStudioTools(): ToolDefinition[] {
@@ -347,6 +402,7 @@ export function getStudioTools(): ToolDefinition[] {
     getTodoListTool(),
     ...STUDIO_READ_TOOLS,
     ...WRITE_TOOLS,
+    ...AGENT_ACTION_TOOLS,
   ]
 }
 

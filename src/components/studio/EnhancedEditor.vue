@@ -45,6 +45,12 @@ const props = defineProps<{
   placeholder?: string
   /** Live review for the current document, rendered inline in the prose. */
   inlineReview?: ReviewSession | null
+  /** Temporarily disables editing (for example while streaming a continuation). */
+  disabled?: boolean
+  /** Live continuation prose appended visually after the last paragraph. */
+  streamText?: string
+  /** Live model reasoning shown as a muted italic line at the tail. */
+  streamReasoning?: string
 }>()
 
 const emit = defineEmits<{
@@ -89,6 +95,36 @@ const ui = useUiStore()
 // The Ctrl+I input lives inside the prose flow: it is an island in the
 // imperatively painted paragraph list, so the surrounding text wraps around it.
 const inlineHost = ref<HTMLElement | null>(null)
+const streamHost = ref<HTMLElement | null>(null)
+
+const isStreamingTail = computed(() =>
+  Boolean(props.disabled || props.streamText || props.streamReasoning),
+)
+
+const reasoningTail = computed(() => {
+  const raw = (props.streamReasoning ?? '').replace(/\s+/g, ' ').trim()
+  if (!raw) return ''
+  return raw.length > 120 ? `…${raw.slice(-120)}` : raw
+})
+
+function placeStreamHost() {
+  const node = root.value
+  const host = streamHost.value
+  if (!node || !host) return
+  if (!isStreamingTail.value || props.inlineReview) {
+    host.remove()
+    return
+  }
+  node.appendChild(host)
+}
+
+function scrollToTail() {
+  const node = root.value
+  if (!node || !isStreamingTail.value) return
+  void nextTick(() => {
+    node.scrollTop = node.scrollHeight
+  })
+}
 
 function placeInlineHost() {
   const node = root.value
@@ -107,6 +143,7 @@ function placeInlineHost() {
 function paintPlain(node: HTMLElement, text: string) {
   renderEditorContent(node, text, dictionary.value)
   placeInlineHost()
+  placeStreamHost()
 }
 
 const inlineBoxRef = ref<InstanceType<typeof InlineCopilotBox> | null>(null)
@@ -515,12 +552,14 @@ function onBeforeInput(event: InputEvent) {
 }
 
 function openInline() {
+  if (props.disabled) return
   closeCompletion()
   inline.openBox()
   emit('inline-open')
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (props.disabled) return
   if (event.isComposing || composing.value) return
   if (props.inlineReview) {
     if (event.key === 'Escape') emit('inline-dismiss')
@@ -589,10 +628,24 @@ function clearSelection() {
   selection?.removeAllRanges()
 }
 
+const inlineReasoningTail = computed(() => {
+  const raw = inline.streamingReasoning.value.replace(/\s+/g, ' ').trim()
+  if (!raw) return ''
+  return raw.length > 90 ? `…${raw.slice(-90)}` : raw
+})
+
+const inlinePreviewTail = computed(() => {
+  const raw = inline.streamingPreview.value.trim()
+  if (!raw) return ''
+  return raw.length > 180 ? `…${raw.slice(-180)}` : raw
+})
+
 defineExpose({
   insertPlainText,
   openInline,
   appendInlineToken: (token: string) => inline.appendStreamToken(token),
+  appendInlineReasoning: (token: string) => inline.appendReasoningToken(token),
+  resetInlineStream: () => inline.resetStream(),
   finishInline: () => inline.finish(),
   failInline: (message: string) => inline.fail(message),
 })
@@ -628,12 +681,16 @@ onMounted(() => {
   host.dataset.inlineHost = 'true'
   host.contentEditable = 'false'
   inlineHost.value = host
+  const tailHost = document.createElement('div')
+  tailHost.className = 'continue-stream-host select-none'
+  tailHost.dataset.streamHost = 'true'
+  tailHost.contentEditable = 'false'
+  streamHost.value = tailHost
+  placeStreamHost()
+  scrollToTail()
   const node = root.value
   if (!node) return
-  node.addEventListener('mouseover', hover.handleMouseOver)
-  node.addEventListener('mouseout', hover.handleMouseOut)
-  node.addEventListener('focusin', hover.handleFocusIn)
-  node.addEventListener('focusout', hover.handleFocusOut)
+  node.addEventListener('click', hover.handleClick)
   node.addEventListener('scroll', closePopoverOnScroll, true)
   node.addEventListener('blur', closeCompletion, true)
   window.addEventListener('resize', onWindowResize)
@@ -643,12 +700,11 @@ onMounted(() => {
 onBeforeUnmount(() => {
   inlineHost.value?.remove()
   inlineHost.value = null
+  streamHost.value?.remove()
+  streamHost.value = null
   const node = root.value
   if (node) {
-    node.removeEventListener('mouseover', hover.handleMouseOver)
-    node.removeEventListener('mouseout', hover.handleMouseOut)
-    node.removeEventListener('focusin', hover.handleFocusIn)
-    node.removeEventListener('focusout', hover.handleFocusOut)
+    node.removeEventListener('click', hover.handleClick)
     node.removeEventListener('scroll', closePopoverOnScroll, true)
     node.removeEventListener('blur', closeCompletion, true)
   }
@@ -680,6 +736,14 @@ function onScroll() {
 watch([activeHunkId, reviewLayout], () => {
   void nextTick(updateToolbarPosition)
 })
+
+watch(
+  [isStreamingTail, () => props.streamText, () => props.streamReasoning, () => props.inlineReview],
+  () => {
+    placeStreamHost()
+    if (isStreamingTail.value) scrollToTail()
+  },
+)
 </script>
 
 <template>
@@ -690,7 +754,8 @@ watch([activeHunkId, reviewLayout], () => {
     <div
       ref="root"
       class="editor-surface min-h-0 w-full flex-1 overflow-y-auto bg-surface-1 px-4 py-4 text-base leading-[1.75] text-text-primary outline-none sm:px-8 sm:py-6"
-      :contenteditable="inlineReview ? 'false' : 'true'"
+      :class="{ 'cursor-default': disabled || Boolean(waitingBox && !inlineOpen) }"
+      :contenteditable="inlineReview || disabled || (waitingBox && !inlineOpen) ? 'false' : 'true'"
       role="textbox"
       aria-multiline="true"
       data-mark-container
@@ -717,22 +782,52 @@ watch([activeHunkId, reviewLayout], () => {
     <Teleport to="body">
       <div
         v-if="waitingBox && !inlineOpen"
-        class="fixed z-[200] flex items-center gap-2 rounded-full border border-line bg-surface-1 px-3 py-1.5 shadow-ios-lg"
+        class="fixed z-[200] w-[min(360px,calc(100vw-2rem))] space-y-1.5 rounded-xl border border-line bg-surface-1/95 px-3 py-2.5 shadow-ios-lg backdrop-blur-sm"
         :style="{ left: waitingBox.left + 'px', top: waitingBox.top + 'px' }"
         data-inline-waiting
       >
-        <span class="h-3 w-3 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
-        <span class="text-meta text-text-secondary">
-          {{ tr('Generating rewrite') }}{{ inline.streamingPreview.value.length ? ` · ${inline.streamingPreview.value.length}` : '' }}
-        </span>
-        <button
-          type="button"
-          class="app-icon-button h-5 w-5"
-          :aria-label="tr('Stop')"
-          @click="abortWaiting"
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex min-w-0 items-center gap-2">
+            <span class="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-accent/30 border-t-accent" />
+            <span class="truncate text-meta font-medium text-text-secondary">
+              {{ tr('Generating rewrite') }}{{ inline.streamingPreview.value.length ? ` · ${inline.streamingPreview.value.length}` : '' }}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="app-icon-button h-5 w-5 shrink-0"
+            :aria-label="tr('Stop')"
+            @click="abortWaiting"
+          >
+            <X :size="12" />
+          </button>
+        </div>
+        <p v-if="inlinePreviewTail" class="max-h-24 overflow-y-auto whitespace-pre-wrap text-caption leading-relaxed text-text-primary">
+          <span>{{ inlinePreviewTail }}</span><span class="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[0.15em] animate-pulse rounded-full bg-accent align-baseline" />
+        </p>
+        <p
+          v-if="inlineReasoningTail || !inlinePreviewTail"
+          class="truncate text-meta italic text-text-muted"
+          data-inline-reasoning
         >
-          <X :size="12" />
-        </button>
+          {{ inlineReasoningTail || tr('Thinking…') }}
+        </p>
+      </div>
+    </Teleport>
+
+    <Teleport v-if="streamHost && isStreamingTail && !inlineReview" :to="streamHost">
+      <div class="mt-2 space-y-1.5" contenteditable="false" data-continue-tail>
+        <p v-if="streamText" class="whitespace-pre-wrap text-base leading-[1.75] text-text-primary">
+          <span>{{ streamText }}</span><span class="ml-0.5 inline-block h-[1.1em] w-[2px] translate-y-[0.18em] animate-pulse rounded-full bg-accent align-baseline" />
+        </p>
+        <p
+          v-if="reasoningTail || !streamText"
+          class="flex items-center gap-1.5 truncate text-meta italic text-text-muted"
+          data-continue-reasoning
+        >
+          <span class="h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-text-muted/30 border-t-text-muted" />
+          <span class="truncate">{{ reasoningTail || tr('Thinking…') }}</span>
+        </p>
       </div>
     </Teleport>
 

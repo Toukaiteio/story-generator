@@ -1,4 +1,4 @@
-import { useStoryProject, useWritingStyleLibrary, useWorkspaceUi } from './data'
+import { useStoryProject, useWritingStyleLibrary } from './data'
 import { buildWritingStyleSnapshot } from './writingStyles'
 import type { StorySeedDraft } from './interactions'
 import { generateId } from '@/lib/id'
@@ -29,7 +29,6 @@ export async function createStoryFromSeed(
 ): Promise<StoryProject> {
   const projectStore = useStoryProject()
   const writingStyles = useWritingStyleLibrary()
-  const ui = useWorkspaceUi()
   const resolvedStyle = writingStyles.resolveStyleContent(options.styleId) || options.styleNote?.trim() || ''
   const style = writingStyles.getStyleById(options.styleId)
   const chapterCount = draft.chapterCount > 0 ? Math.min(99, Math.trunc(draft.chapterCount)) : 0
@@ -46,7 +45,7 @@ export async function createStoryFromSeed(
     chapterCount,
     constraints: { required: [], forbidden: [] },
     customRequirements: options.customRequirements?.trim() || '',
-    directoryPath: options.directoryPath ?? ui.defaultStoragePath,
+    directoryPath: options.directoryPath ?? '',
   })
   const now = new Date().toISOString()
   const chapters: Chapter[] = draft.chapters.map((item, index) => ({

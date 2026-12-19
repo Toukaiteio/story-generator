@@ -66,7 +66,7 @@ export function buildModelsFromDrafts(drafts: ModelDraft[]) {
       id: model.id.trim(),
       name: model.name.trim() || model.id.trim(),
       tier: model.tier,
-      maxTokens: Number(model.maxTokens) || 8192,
+      maxTokens: Number(model.maxTokens) || 64000,
       maxTokensSource: model.maxTokensSource ?? null,
       inputTypes: model.inputTypes?.length ? model.inputTypes : ['text'],
       inputTypesSource: model.inputTypesSource ?? null,

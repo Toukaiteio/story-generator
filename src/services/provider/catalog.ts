@@ -307,13 +307,13 @@ function inferMaxTokens(providerType: ProviderType, modelId: string): number {
 
   if (providerType === 'google') {
     if (id.includes('gemini-4') || id.includes('pro')) return 65536
-    return 8192
+    return 64000
   }
 
   if (/claude-(fable|opus|sonnet|haiku)-5(?:-|$)/.test(id)) return 128000
-  if (id.includes('haiku') || id.includes('mini')) return 8192
-  if (id.includes('sonnet') || id.includes('opus')) return 8192
-  return 8192
+  if (id.includes('haiku') || id.includes('mini')) return 64000
+  if (id.includes('sonnet') || id.includes('opus')) return 64000
+  return 64000
 }
 
 export function defaultReasoningConfig(): ReasoningConfig {

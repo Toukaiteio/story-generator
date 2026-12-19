@@ -19,8 +19,6 @@ export default {
     language: 'Language',
     languageLabel: 'Interface Language',
     storage: 'Storage',
-    defaultStoragePath: 'Default Project Directory',
-    defaultStoragePathDescription: 'The initial directory suggested when creating new projects.',
     browse: 'Browse',
     about: 'About',
     version: 'Version',

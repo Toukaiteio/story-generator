@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowUp, Square, Zap } from 'lucide-vue-next'
 import VibeModelPicker from '@/components/workspace/VibeModelPicker.vue'
+import ContextWindowIndicator from './ContextWindowIndicator.vue'
 import { translatePhrase } from '@/i18n'
 
 const props = defineProps<{
@@ -10,6 +11,9 @@ const props = defineProps<{
   modelValue: string
   yolo?: boolean
   placeholder?: string
+  contextTokens?: number
+  instructionsTokens?: number
+  conversationTokens?: number
 }>()
 
 const emit = defineEmits<{
@@ -28,14 +32,14 @@ const tr = translatePhrase
     <textarea
       :value="props.draft"
       rows="2"
-      class="block max-h-[220px] min-h-[52px] w-full resize-none bg-transparent px-3 pt-2.5 text-body leading-6 text-text-primary outline-none placeholder:text-text-muted [field-sizing:content]"
+      class="block max-h-[200px] min-h-[44px] w-full resize-none bg-transparent px-3 pt-2.5 text-caption leading-5 text-text-primary outline-none placeholder:text-text-muted [field-sizing:content]"
       :placeholder="tr(props.placeholder || 'Ask anything about your novel')"
       @input="emit('update:draft', ($event.target as HTMLTextAreaElement).value)"
       @keydown.enter.exact.prevent="emit('send')"
     />
 
-    <div class="flex items-center gap-1.5 px-2 pb-1.5">
-      <div class="min-w-0 shrink">
+    <div class="flex items-center gap-1 px-2 pb-1.5 pt-0.5">
+      <div class="min-w-0 shrink text-meta">
         <VibeModelPicker
           :model-value="props.modelValue"
           role="studioAgent"
@@ -43,39 +47,45 @@ const tr = translatePhrase
           @update:model-value="emit('update:modelValue', $event)"
         />
       </div>
+      <div class="flex-1" />
       <button
         type="button"
-        class="flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-meta font-medium transition-colors"
+        class="flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-2xs font-medium transition-colors"
         :class="props.yolo
-          ? 'bg-accent text-text-inverse'
-          : 'bg-surface-2/70 text-text-secondary hover:bg-surface-2 hover:text-text-primary'"
+          ? 'text-accent hover:bg-surface-2'
+          : 'text-text-secondary hover:bg-surface-2 hover:text-text-primary'"
         :aria-label="tr('Auto-apply changes')"
         :aria-pressed="props.yolo ? 'true' : 'false'"
         :title="tr('Auto-apply changes')"
         @click="emit('update:yolo', !props.yolo)"
       >
-        <Zap :size="12" />
+        <Zap :size="11" />
         <span class="hidden sm:inline">{{ tr('Auto-apply') }}</span>
       </button>
-      <div class="flex-1" />
+      <ContextWindowIndicator
+        v-if="props.contextTokens"
+        :context-tokens="props.contextTokens"
+        :instructions-tokens="props.instructionsTokens ?? 0"
+        :conversation-tokens="props.conversationTokens ?? 0"
+      />
       <button
         v-if="props.busy"
         type="button"
-        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-text-secondary"
+        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface-2 text-text-secondary"
         :aria-label="tr('Stop generating')"
         @click="emit('stop')"
       >
-        <Square :size="14" />
+        <Square :size="13" />
       </button>
       <button
         v-else
         type="button"
-        class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-text-inverse transition-opacity disabled:opacity-35"
+        class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-text-inverse transition-opacity disabled:opacity-35"
         :disabled="!props.canSend"
         :aria-label="tr('Send')"
         @click="emit('send')"
       >
-        <ArrowUp :size="16" />
+        <ArrowUp :size="15" />
       </button>
     </div>
   </div>

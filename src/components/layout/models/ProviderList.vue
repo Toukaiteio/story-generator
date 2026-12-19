@@ -65,7 +65,7 @@ function addCustomModel() {
     id: customModelId.value.trim(),
     name: customModelName.value.trim() || customModelId.value.trim(),
     tier: 'standard',
-    maxTokens: 8192,
+    maxTokens: 64000,
     supportsStreaming: true,
     supportsEmbeddings: false,
     embeddingDimensions: null,

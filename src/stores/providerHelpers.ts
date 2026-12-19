@@ -19,7 +19,8 @@ export const EMBEDDING_MODEL_STORAGE_KEY = 'story-generator.embedding-model-bind
 export const MODEL_CONTEXT_STORAGE_KEY = 'story-generator.model-context-overrides.v1'
 export const TOOL_WORKFLOW_SETTINGS_STORAGE_KEY = 'story-generator.tool-workflow-settings.v1'
 const DEFAULT_MAX_TOOL_CALL_ROUNDS = 16
-export const DEFAULT_INLINE_MAX_OUTPUT_TOKENS = 64000
+export const DEFAULT_MAX_OUTPUT_TOKENS = 64000
+export const DEFAULT_INLINE_MAX_OUTPUT_TOKENS = DEFAULT_MAX_OUTPUT_TOKENS
 export const DEFAULT_INLINE_CONTEXT_TOKENS = 128000
 
 export type IssueSeverityThreshold = 'low' | 'medium' | 'high'
@@ -51,7 +52,7 @@ export function sanitizeModel(model: Partial<ModelConfig> & { id: string }, fall
     id: model.id,
     name: model.name?.trim() || model.id,
     tier: model.tier === 'standard' ? 'standard' : 'expert',
-    maxTokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 8192,
+    maxTokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : DEFAULT_MAX_OUTPUT_TOKENS,
     maxTokensSource: model.maxTokensSource ?? null,
     contextTokens: contextTokens && Number.isFinite(contextTokens) && contextTokens > 0 ? contextTokens : null,
     contextTokensSource: model.contextTokensSource ?? null,

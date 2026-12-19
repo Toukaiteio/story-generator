@@ -14,19 +14,13 @@ interface PersistedUiState {
   activeSidebarItem: SidebarItem
   activeWorkspaceNode: string | null
   language: Language
-  defaultStoragePath: string
-  vibeRewindPoints: number
   vibeModelRef: string
-  editingAiModelRef: string
   customSystemPrompt: string
-  aiSidebarWidth: number
   autoConceptScan: boolean
   autoParagraphIndent: boolean
   workspaceView: StudioView
   lastStudioView: StudioView
   workspaceChapterId: string | null
-  studioRailExpanded?: boolean
-  studioRailLabels?: boolean
   agentYoloMode: boolean
   agentSidebarTab: 'sessions' | 'chapters'
   studioSidebarOpen: boolean
@@ -49,12 +43,6 @@ function isSidebarItem(value: unknown): value is SidebarItem {
     || value === 'settings'
 }
 
-const normalizeAiSidebarWidth = (value: unknown) => {
-  const width = Number(value)
-  if (!Number.isFinite(width)) return 384
-  return Math.max(300, Math.min(720, Math.round(width)))
-}
-
 const STUDIO_VIEWS: StudioView[] = ['agent', 'write', 'story', 'elements']
 
 function normalizeStudioView(value: unknown): StudioView {
@@ -71,20 +59,12 @@ export const useUiStore = defineStore('ui', () => {
   const activeWorkspaceNode = ref<string | null>(persisted.activeWorkspaceNode ?? null)
   const language = ref<Language>(persisted.language === 'zh' ? 'zh' : 'en')
   const theme = ref<ThemePreference>(normalizeThemePreference(persisted.theme))
-  const defaultStoragePath = ref<string>(persisted.defaultStoragePath ?? '')
-  const vibeRewindPoints = ref<number>(
-    Number.isFinite(persisted.vibeRewindPoints)
-      ? Math.max(0, Math.min(20, Math.trunc(Number(persisted.vibeRewindPoints))))
-      : 1
-  )
   const vibeModelRef = ref<string>(typeof persisted.vibeModelRef === 'string' ? persisted.vibeModelRef : '')
-  const editingAiModelRef = ref<string>(typeof persisted.editingAiModelRef === 'string' ? persisted.editingAiModelRef : '')
   const customSystemPrompt = ref<string>(
     typeof persisted.customSystemPrompt === 'string'
       ? persisted.customSystemPrompt
       : DEFAULT_CUSTOM_SYSTEM_PROMPT
   )
-  const aiSidebarWidth = ref<number>(normalizeAiSidebarWidth(persisted.aiSidebarWidth))
   const agentSidebarTab = ref<'sessions' | 'chapters'>(persisted.agentSidebarTab === 'chapters' ? 'chapters' : 'sessions')
   const studioSidebarOpen = ref<boolean>(persisted.studioSidebarOpen !== false)
   const autoConceptScan = ref<boolean>(persisted.autoConceptScan !== false)
@@ -103,8 +83,6 @@ export const useUiStore = defineStore('ui', () => {
   const workspaceChapterId = ref<string | null>(typeof persisted.workspaceChapterId === 'string' ? persisted.workspaceChapterId : null)
   const workspaceElementId = ref<string | null>(null)
   const workspaceCharacterId = ref<string | null>(null)
-  const workspaceCopilotOpen = ref(false)
-  const studioRailExpanded = ref(persisted.studioRailLabels === true)
   const agentYoloMode = ref(persisted.agentYoloMode === true)
   const storagePromptDismissed = ref(persisted.storagePromptDismissed === true)
   const elementTimelineChapter = ref<number | null>(null)
@@ -121,18 +99,13 @@ export const useUiStore = defineStore('ui', () => {
       activeSidebarItem: activeSidebarItem.value,
       activeWorkspaceNode: activeWorkspaceNode.value,
       language: language.value,
-      defaultStoragePath: defaultStoragePath.value,
-      vibeRewindPoints: vibeRewindPoints.value,
       vibeModelRef: vibeModelRef.value,
-      editingAiModelRef: editingAiModelRef.value,
       customSystemPrompt: customSystemPrompt.value,
-      aiSidebarWidth: aiSidebarWidth.value,
       autoConceptScan: autoConceptScan.value,
       autoParagraphIndent: autoParagraphIndent.value,
       workspaceView: workspaceView.value,
       lastStudioView: lastStudioView.value,
       workspaceChapterId: workspaceChapterId.value,
-      studioRailLabels: studioRailExpanded.value,
       agentYoloMode: agentYoloMode.value,
       agentSidebarTab: agentSidebarTab.value,
       studioSidebarOpen: studioSidebarOpen.value,
@@ -142,28 +115,12 @@ export const useUiStore = defineStore('ui', () => {
     writeJsonStorage(UI_STORAGE_KEY, nextState)
   }
 
-  function setDefaultStoragePath(path: string) {
-    defaultStoragePath.value = path
-  }
-
-  function setVibeRewindPoints(value: number) {
-    vibeRewindPoints.value = Math.max(0, Math.min(20, Math.trunc(Number(value) || 0)))
-  }
-
   function setVibeModelRef(value: string) {
     vibeModelRef.value = value
   }
 
-  function setEditingAiModelRef(value: string) {
-    editingAiModelRef.value = value
-  }
-
   function setCustomSystemPrompt(value: string) {
     customSystemPrompt.value = value
-  }
-
-  function setAiSidebarWidth(value: number) {
-    aiSidebarWidth.value = normalizeAiSidebarWidth(value)
   }
 
   function setAutoParagraphIndent(value: boolean) {
@@ -276,12 +233,8 @@ export const useUiStore = defineStore('ui', () => {
     applyTheme(value)
     persistState()
   }, { immediate: true })
-  watch(defaultStoragePath, persistState)
-  watch(vibeRewindPoints, persistState)
   watch(vibeModelRef, persistState)
-  watch(editingAiModelRef, persistState)
   watch(customSystemPrompt, persistState)
-  watch(aiSidebarWidth, persistState)
   watch(agentSidebarTab, persistState)
   watch(studioSidebarOpen, persistState)
   watch(autoConceptScan, persistState)
@@ -295,7 +248,6 @@ export const useUiStore = defineStore('ui', () => {
   })
   watch(lastStudioView, persistState)
   watch(workspaceChapterId, persistState)
-  watch(studioRailExpanded, persistState)
   watch(agentYoloMode, persistState)
   watch(storagePromptDismissed, persistState)
 
@@ -304,12 +256,8 @@ export const useUiStore = defineStore('ui', () => {
     activeWorkspaceNode,
     language,
     theme,
-    defaultStoragePath,
-    vibeRewindPoints,
     vibeModelRef,
-    editingAiModelRef,
     customSystemPrompt,
-    aiSidebarWidth,
     agentSidebarTab,
     studioSidebarOpen,
     autoConceptScan,
@@ -328,8 +276,6 @@ export const useUiStore = defineStore('ui', () => {
     workspaceView,
     lastStudioView,
     focusMode,
-    workspaceCopilotOpen,
-    studioRailExpanded,
     agentYoloMode,
     storagePromptDismissed,
     elementTimelineChapter,
@@ -346,12 +292,8 @@ export const useUiStore = defineStore('ui', () => {
     clearChapterEditorDraft,
     setLanguage,
     setTheme,
-    setDefaultStoragePath,
-    setVibeRewindPoints,
     setVibeModelRef,
-    setEditingAiModelRef,
     setCustomSystemPrompt,
-    setAiSidebarWidth,
     setAutoParagraphIndent,
     t,
     text,

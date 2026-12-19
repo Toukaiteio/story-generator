@@ -2,6 +2,11 @@
   "name": "story-generator",
   "version": "0.2.0",
   "description": "Multi-agent story creation web studio",
+  "homepage": "https://github.com/Toukaiteio/story-generator",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Toukaiteio/story-generator.git"
+  },
   "scripts": {
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",

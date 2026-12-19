@@ -11,7 +11,6 @@ import StoryView from './StoryView.vue'
 import ElementsView from './ElementsView.vue'
 import PlanDiffCard from './PlanDiffCard.vue'
 import StorySettingsDialog from './StorySettingsDialog.vue'
-import BatchChaptersDialog from './BatchChaptersDialog.vue'
 import { useStoryProject, useStudioActions, useStoryEngine, useWorkspaceUi } from '@/app'
 import { useStudioAgent } from '@/composables/useStudioAgent'
 import { useToast } from '@/composables/useToast'
@@ -31,7 +30,6 @@ provideStudioHeader(() => effectiveView.value)
 
 const planDraft = ref<{ chapterId: string | null; draft: ChapterPlanDraft } | null>(null)
 const planBusy = ref(false)
-const batchOpen = ref(false)
 const mobileSidebarOpen = ref(false)
 const sidePanelOpen = ref(false)
 
@@ -228,7 +226,6 @@ function runPendingCommand() {
   if (command.name === 'proofread' && activeChapterId.value) void proofread(activeChapterId.value)
   if (command.name === 'polish' && activeChapterId.value) void polish(activeChapterId.value)
   if (command.name === 'sync-elements' && activeChapterId.value) void syncElements(activeChapterId.value)
-  if (command.name === 'batch-chapters') batchOpen.value = true
   if (command.name === 'story-settings') ui.storyConfigOpen = true
   if (command.name === 'view:agent') ui.workspaceView = 'agent'
   if (command.name === 'view:write') ui.workspaceView = 'write'
@@ -287,7 +284,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             @select-session="selectSession"
             @create-session="createSession"
             @remove-session="removeSession"
-            @open-batch="batchOpen = true"
           />
         </div>
       </Transition>
@@ -319,7 +315,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
                 @select-session="selectSession"
                 @create-session="createSession"
                 @remove-session="removeSession"
-                @open-batch="batchOpen = true; mobileSidebarOpen = false"
               />
             </div>
           </div>
@@ -334,7 +329,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
             :chapter-id="activeChapterId"
             @open-element="openElement"
             @switch-view="openView"
-            @open-batch="batchOpen = true"
           />
           <StoryView
             v-else-if="effectiveView === 'story'"
@@ -390,7 +384,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
     </div>
 
     <StorySettingsDialog v-if="hasProject" v-model="ui.storyConfigOpen" />
-    <BatchChaptersDialog v-if="hasProject" v-model="batchOpen" />
 
     <Transition name="slide-up">
       <div v-if="planDraft" class="fixed bottom-8 left-1/2 z-[90] w-[min(680px,calc(100vw-2rem))] -translate-x-1/2">

@@ -5,6 +5,8 @@ import type { InlineReviewPayload } from './useInlineReview'
 
 export interface InlineEditorHandle {
   appendInlineToken: (token: string) => void
+  appendInlineReasoning?: (token: string) => void
+  resetInlineStream?: () => void
   finishInline: () => void
   failInline: (message: string) => void
 }
@@ -51,6 +53,7 @@ export function useChapterInlineSession(options: {
 
     try {
       const isRewrite = Boolean(payload.original.trim())
+      let sawReasoning = false
       const turn = await actions.inlineAgentTurn(
         {
           targetId,
@@ -64,13 +67,25 @@ export function useChapterInlineSession(options: {
         {
           signal,
           onToken: token => editor?.appendInlineToken(token),
+          onReasoningToken: token => {
+            if (token) sawReasoning = true
+            editor?.appendInlineReasoning?.(token)
+          },
+          onReset: () => {
+            sawReasoning = false
+            editor?.resetInlineStream?.()
+          },
         },
       )
 
       editor?.finishInline()
       if (signal.aborted) return
       if (!turn.text.trim()) {
-        editor?.failInline('The rewrite returned the same text')
+        editor?.failInline(
+          sawReasoning
+            ? '模型思考结束后未输出正文（可能是 maxTokens 被思考耗尽），请增大模型最大输出或重试。'
+            : 'The rewrite returned the same text',
+        )
         return
       }
       const changed = options.proposeReview(

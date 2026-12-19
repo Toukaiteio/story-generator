@@ -116,7 +116,7 @@ export function preparePlanningRuntime(): PlanningRuntime {
   const storyPlannerAgent = getAgent('storyPlanner')
 
   outlineAgent.setModel(planningModel, 2048, 0.55, getContextTokens(providerStore, planningModel))
-  storyPlannerAgent.setModel(planningModel, 8192, 0.6, getContextTokens(providerStore, planningModel))
+  storyPlannerAgent.setModel(planningModel, 64000, 0.6, getContextTokens(providerStore, planningModel))
 
   const characterModel = providerStore.getAgentModelBinding('character') ?? providerStore.getDefaultModelRefForRole('character')
   characterAgent.setModel(
@@ -157,12 +157,12 @@ export function prepareRuntime(): FullRuntime {
   const polisherAgent = getAgent('polisher')
   const relationshipTrackerAgent = getAgent('relationshipTracker')
 
-  storyPlannerAgent.setModel(planningModel, 8192, 0.6, getContextTokens(providerStore, planningModel))
-  chapterTitlePlannerAgent.setModel(chapterPlannerModel, 8192, 0.7, getContextTokens(providerStore, chapterPlannerModel))
-  chapterPlannerAgent.setModel(chapterPlannerModel, 8192, 0.6, getContextTokens(providerStore, chapterPlannerModel))
-  writerAgent.setModel(writerModel, 8192, 0.8, getContextTokens(providerStore, writerModel))
-  proofreaderAgent.setModel(proofreaderModel, 8192, 0.2, getContextTokens(providerStore, proofreaderModel))
-  polisherAgent.setModel(polisherModel, 8192, 0.5, getContextTokens(providerStore, polisherModel))
+  storyPlannerAgent.setModel(planningModel, 64000, 0.6, getContextTokens(providerStore, planningModel))
+  chapterTitlePlannerAgent.setModel(chapterPlannerModel, 64000, 0.7, getContextTokens(providerStore, chapterPlannerModel))
+  chapterPlannerAgent.setModel(chapterPlannerModel, 64000, 0.6, getContextTokens(providerStore, chapterPlannerModel))
+  writerAgent.setModel(writerModel, 64000, 0.8, getContextTokens(providerStore, writerModel))
+  proofreaderAgent.setModel(proofreaderModel, 64000, 0.2, getContextTokens(providerStore, proofreaderModel))
+  polisherAgent.setModel(polisherModel, 64000, 0.5, getContextTokens(providerStore, polisherModel))
   /**
    * The relationship tracker reuses the proofreader model because it performs
    * a lightweight analysis pass over already-written content (character

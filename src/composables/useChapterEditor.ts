@@ -48,6 +48,8 @@ export function useChapterEditor(chapter: () => Chapter | null) {
   const working = ref(false)
   const humanizing = ref(false)
   const streaming = ref(false)
+  const continueText = ref('')
+  const continueReasoning = ref('')
   const scanningConcepts = ref(false)
   const recapText = ref('')
   const askOpen = ref(false)
@@ -275,16 +277,34 @@ export function useChapterEditor(chapter: () => Chapter | null) {
     flushSave()
     continueController = new AbortController()
     streaming.value = true
+    continueText.value = ''
+    continueReasoning.value = ''
     const buffer = { text: '' }
     try {
       buffer.text = await actions.continueChapter(target.id, {
         signal: continueController.signal,
         onToken: token => {
           buffer.text += token
+          continueText.value = buffer.text
+        },
+        onReasoningToken: token => {
+          continueReasoning.value += token
+        },
+        onReset: () => {
+          buffer.text = ''
+          continueText.value = ''
+          continueReasoning.value = ''
         },
       })
       const draft = buffer.text.trim()
-      if (!draft) return
+      if (!draft) {
+        if (continueReasoning.value.trim()) {
+          toast.error('模型思考结束后未输出正文（可能是 maxTokens 被思考耗尽），请增大模型最大输出或重试。')
+        } else {
+          toast.error('未生成任何续写内容，请重试。')
+        }
+        return
+      }
       const base = content.value
       const glue = base && !/\s$/.test(base) ? '\n\n' : ''
       proposeReview('Continuation', '', glue + draft, {
@@ -295,6 +315,8 @@ export function useChapterEditor(chapter: () => Chapter | null) {
       if (error?.name !== 'AbortError') toast.error(error?.message || 'Continue failed')
     } finally {
       streaming.value = false
+      continueText.value = ''
+      continueReasoning.value = ''
       continueController = null
     }
   }
@@ -457,6 +479,8 @@ export function useChapterEditor(chapter: () => Chapter | null) {
     working,
     humanizing,
     streaming,
+    continueText,
+    continueReasoning,
     scanningConcepts,
     recapText,
     askOpen,

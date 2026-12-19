@@ -68,7 +68,7 @@ function setReasoningEffort(effort: ReasoningEffort) {
           v-model="model.maxTokens"
           type="number"
           min="1"
-          placeholder="8192"
+          placeholder="64000"
           class="h-7 w-full rounded-md border border-line bg-surface-1 px-2 text-meta text-text-primary outline-none focus:border-accent"
           @input="model.maxTokensSource = 'manual'"
         >
